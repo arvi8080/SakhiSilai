@@ -46,3 +46,7 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# MongoDB database files
+/backend/data/
+/backend/rsdata18/
