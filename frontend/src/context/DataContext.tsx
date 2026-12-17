@@ -20,13 +20,6 @@ import {
   INITIAL_LOCATIONS,
   INITIAL_CATEGORIES
 } from '../data/mockSeedData';
-import { firestore, isFirebaseConfigured } from '../config/firebase';
-import {
-  collection,
-  onSnapshot,
-  query,
-  limit
-} from 'firebase/firestore';
 import {
   fetchNearbyTailors,
   fetchAdminTailorsApi,
@@ -56,7 +49,8 @@ import {
   addVillageApi,
   fetchComplaintsApi,
   blockUserApi,
-  resolveComplaintApi
+  resolveComplaintApi,
+  hasAccessToken
 } from '../services/api';
 
 const normalizeCategories = (categories: ServiceCategory[]): ServiceCategory[] => {
@@ -184,15 +178,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => localStorage.setItem('sakhisilai_notifications', JSON.stringify(notifications)), [notifications]);
   useEffect(() => localStorage.setItem('sakhisilai_measurements', JSON.stringify(measurements)), [measurements]);
 
-  // Fetch from persistent SQLite backend API and Cloud Firestore
+  // Fetch from the MongoDB-backed Express API
   useEffect(() => {
     let active = true;
     let currentTailorProfile: TailorProfile | undefined;
+    const isApiAuthenticated = isLoggedIn && hasAccessToken();
 
-    // 1. Initial sync with Express SQLite Backend API
+    // 1. Initial sync with the MongoDB-backed Express API
     const syncTailors = async (): Promise<boolean> => {
       let profiles: TailorProfile[] | null;
-      if (isLoggedIn && currentUser.role === 'admin') {
+      if (isApiAuthenticated && currentUser.role === 'admin') {
         try {
           profiles = await fetchAdminTailorsApi();
         } catch (error) {
@@ -204,7 +199,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (!active) return false;
 
-      if (isLoggedIn && currentUser.role === 'tailor') {
+      if (isApiAuthenticated && currentUser.role === 'tailor') {
         try {
           currentTailorProfile = await fetchMyTailorProfileApi();
         } catch (error) {
@@ -231,7 +226,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (Array.isArray(data)) setDesigns(data);
     });
 
-    if (isLoggedIn) {
+    if (isApiAuthenticated) {
       void (async () => {
         if (currentUser.role === 'tailor' && !(await tailorsReady)) {
           if (active) {
@@ -275,30 +270,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setCategories(normalizeCategories(data));
       }
     });
-
-    // 2. Realtime Cloud Firestore Listeners if Firebase is active
-    if (isFirebaseConfigured && firestore) {
-      console.log('🔥 Cloud Firestore Realtime Sync Active (Scalable to 1,000+ users/day)');
-
-      const tailorsQuery = query(collection(firestore, 'tailors'), limit(100));
-      const unsubTailors = onSnapshot(tailorsQuery, snapshot => {
-        const fetched: TailorProfile[] = [];
-        snapshot.forEach(docSnap => {
-          fetched.push({ id: docSnap.id, ...docSnap.data() } as TailorProfile);
-        });
-        setTailors(previous => {
-          const ownTailor = currentTailorProfile ?? previous.find(tailor => tailor.userId === currentUser.id);
-          return ownTailor
-            ? [ownTailor, ...fetched.filter(tailor => tailor.id !== ownTailor.id)]
-            : fetched;
-        });
-      }, err => console.warn('Firestore tailors listener notice:', err));
-
-      return () => {
-        active = false;
-        unsubTailors();
-      };
-    }
 
     return () => {
       active = false;
@@ -436,7 +407,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
     );
 
-    // Sync status update with SQLite Backend API
+    // Sync status update with the MongoDB-backed Express API
     updateApiOrderStatus(orderId, newStatus, statusLabels[newStatus].en, statusLabels[newStatus].hi);
 
     if (newStatus === 'completed' || newStatus === 'cancelled') {

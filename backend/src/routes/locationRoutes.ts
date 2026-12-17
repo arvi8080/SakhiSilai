@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { postgresDb } from '../data/postgresDb';
-import { requireAuth, requireRole, asyncHandler } from '../middleware/auth';
+import { db } from '../data/db.js';
+import { requireAuth, requireRole, asyncHandler } from '../middleware/auth.js';
 
 export const locationRouter = Router();
 
@@ -8,7 +8,7 @@ export const locationRouter = Router();
 locationRouter.get(
   '/',
   asyncHandler(async (_req: Request, res: Response) => {
-    const locations = await postgresDb.locations();
+    const locations = db.locations;
 
     res.json({
       success: true,
@@ -41,11 +41,7 @@ locationRouter.post(
       });
     }
 
-    const success = await postgresDb.addVillage(
-      stateId,
-      districtId,
-      villageName.trim()
-    );
+    const success = db.addVillage(stateId, districtId, villageName.trim());
 
     if (!success) {
       return res.status(404).json({
@@ -54,7 +50,7 @@ locationRouter.post(
       });
     }
 
-    const locations = await postgresDb.locations();
+    const locations = db.locations;
 
     return res.status(201).json({
       success: true,

@@ -1,16 +1,19 @@
 import type { TailorProfile, User } from '../types';
 
 const getBaseUrl = () => {
-  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
-  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
-    return 'https://sakhisilai.onrender.com/api';
+  if (import.meta.env.VITE_API_URL) {
+    const configured = import.meta.env.VITE_API_URL.replace(/\/$/, '');
+    return configured.endsWith('/api/v1') ? configured : `${configured}/api/v1`;
   }
-  return 'http://localhost:5000/api';
+  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+    return 'https://sakhisilai.onrender.com/api/v1';
+  }
+  return 'http://localhost:5000/api/v1';
 };
 
 const getHealthUrl = () => {
   if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL.replace(/\/api\/?$/, '') + '/health';
+    return import.meta.env.VITE_API_URL.replace(/\/api\/v1\/?$/, '').replace(/\/$/, '') + '/health';
   }
   if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
     return 'https://sakhisilai.onrender.com/health';
@@ -18,13 +21,25 @@ const getHealthUrl = () => {
   return 'http://localhost:5000/health';
 };
 
-const API_BASE_URL = getBaseUrl();
+export const API_BASE_URL = getBaseUrl();
+let inMemoryAccessToken = '';
 
-function authenticatedFetch(url: string, init: RequestInit = {}) {
+export function setAccessToken(token: string) {
+  inMemoryAccessToken = token;
+}
+
+export function clearAccessToken() {
+  inMemoryAccessToken = '';
+}
+
+export function hasAccessToken() {
+  return Boolean(inMemoryAccessToken);
+}
+
+export function authenticatedFetch(url: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
-  const token = localStorage.getItem('sakhisilai_access_token');
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  return fetch(url, { ...init, headers }).then(response => {
+  if (inMemoryAccessToken) headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+  return fetch(url, { ...init, headers, credentials: 'include' }).then(response => {
     if (response.status === 401) window.dispatchEvent(new Event('sakhisilai-auth-expired'));
     return response;
   });
@@ -383,17 +398,87 @@ export async function resolveComplaintApi(complaintId: string, status: 'investig
 }
 
 // Auth API
-export async function fetchCurrentUserApi(): Promise<{ success: true; token: string; data: User }> {
-  const res = await authenticatedFetch(`${API_BASE_URL}/auth/me`);
+export async function requestOtpApi(phone: string, purpose: 'login' | 'verify' = 'login') {
+  const res = await fetch(`${API_BASE_URL}/auth/request-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, purpose }),
+    credentials: 'include'
+  });
+  return res.json();
+}
+
+export async function verifyOtpApi(input: {
+  requestId: string;
+  phone: string;
+  code: string;
+  role: 'customer' | 'sakhi';
+  name?: string;
+  village?: string;
+  district?: string;
+  state?: string;
+}) {
+  const res = await fetch(`${API_BASE_URL}/auth/verify-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    credentials: 'include'
+  });
   const result = await res.json();
-  if (!res.ok || !result.success || !result.data || typeof result.token !== 'string') {
+  if (!res.ok) throw new Error(result.message || 'OTP verification failed');
+  return result as { success: true; accessToken: string; data: User };
+}
+
+export async function refreshAuthSessionApi() {
+  const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include'
+  });
+  const result = await res.json();
+  if (!res.ok) throw new Error(result.message || 'Session refresh failed');
+  return result as { success: true; accessToken: string };
+}
+
+export async function logoutApi() {
+  await fetch(`${API_BASE_URL}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include'
+  });
+}
+
+export async function fetchCurrentUserApi(): Promise<{ success: true; token: string; data: User }> {
+  let token = inMemoryAccessToken;
+  let res = await authenticatedFetch(`${API_BASE_URL}/auth/me`);
+  if (res.status === 401) {
+    try {
+      const refreshed = await refreshAuthSessionApi();
+      token = refreshed.accessToken;
+      setAccessToken(token);
+      res = await authenticatedFetch(`${API_BASE_URL}/auth/me`);
+    } catch {
+      throw new Error('Session expired');
+    }
+  }
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data || typeof token !== 'string') {
     throw new Error(result.message || 'Could not refresh the current user session');
   }
-  return result;
+  return { success: true, token, data: result.data as User };
 }
 
 export async function loginUserApi(emailOrPhone: string, password?: string) {
   try {
+    if (password) {
+      const res = await fetch(`${API_BASE_URL}/auth/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: emailOrPhone, password }),
+        credentials: 'include'
+      });
+      const result = await res.json();
+      return res.ok ? { ...result, token: result.accessToken } : result;
+    }
     const res = await fetch(`${API_BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

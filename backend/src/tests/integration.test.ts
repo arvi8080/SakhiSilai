@@ -1,0 +1,746 @@
+import mongoose from 'mongoose';
+import request from 'supertest';
+import { jest } from '@jest/globals';
+import { createApp } from '../app.js';
+import { issueAccessToken, hashPassword } from '../middleware/auth.js';
+import { User } from '../models/User.js';
+import { SakhiProfile } from '../models/SakhiProfile.js';
+import { Service } from '../models/Domain.js';
+import { CommissionConfig } from '../models/CommissionConfig.js';
+import { Order } from '../models/Order.js';
+import { Payout } from '../models/Payout.js';
+import { Review } from '../models/Review.js';
+import { OtpRequest } from '../models/OtpRequest.js';
+import { RefreshToken } from '../models/RefreshToken.js';
+import { otpService } from '../services/otpService.js';
+import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
+
+const uri = process.env.TEST_MONGO_URI;
+if (!uri) throw new Error('TEST_MONGO_URI is required');
+if (!/_test(\?|$)/.test(uri)) throw new Error('TEST_MONGO_URI must point to a database whose name ends with _test');
+
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = process.env.JWT_ACCESS_SECRET || 'integration-test-secret-at-least-32-characters';
+process.env.MONGO_URI = uri;
+process.env.ALLOWED_ORIGINS = 'http://localhost';
+process.env.COMMISSION_PERCENT = '5';
+process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'integration-test-secret-at-least-32-characters';
+process.env.OTP_PROVIDER = 'twilio';
+process.env.TWILIO_ACCOUNT_SID = 'test';
+process.env.TWILIO_AUTH_TOKEN = 'test';
+process.env.TWILIO_FROM_NUMBER = '+15005550006';
+
+const app = createApp({ NODE_ENV: 'test', ALLOWED_ORIGINS: 'http://localhost' });
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+let customerA: any;
+let customerB: any;
+let sakhi: any;
+let unapprovedSakhi: any;
+let anotherSakhi: any;
+let admin: any;
+let approvedProfile: any;
+let unapprovedProfile: any;
+let anotherProfile: any;
+let service: any;
+let customerAToken: string;
+let customerBToken: string;
+let sakhiToken: string;
+let anotherSakhiToken: string;
+let unapprovedSakhiToken: string;
+let adminToken: string;
+
+async function createOrder() {
+  const response = await request(app)
+    .post('/api/v1/orders')
+    .set(auth(customerAToken))
+    .send({
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226301',
+      items: [{ quantity: 2 }],
+      measurements: { chest: 36 },
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address',
+      notes: 'test'
+    });
+  expect(response.status).toBe(201);
+  return response.body.data;
+}
+
+async function assign(orderId: string, profileId: string, token = adminToken) {
+  return request(app).patch(`/api/v1/orders/${orderId}/assign`).set(auth(token)).send({ sakhiId: profileId });
+}
+
+describe('SakhiSilai real MongoDB integration scenarios', () => {
+  beforeAll(async () => {
+    await mongoose.connect(uri);
+    const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
+    if (!hello.setName) throw new Error('replica set required for transactions');
+    await mongoose.connection.dropDatabase();
+
+    [customerA, customerB, sakhi, unapprovedSakhi, anotherSakhi, admin] = await Promise.all([
+      User.create({ name: 'Customer A', phone: '+910000000001', role: 'customer', isActive: true }),
+      User.create({ name: 'Customer B', phone: '+910000000002', role: 'customer', isActive: true }),
+      User.create({ name: 'Approved Sakhi', phone: '+910000000003', role: 'sakhi', isActive: true }),
+      User.create({ name: 'Unapproved Sakhi', phone: '+910000000004', role: 'sakhi', isActive: true }),
+      User.create({ name: 'Another Sakhi', phone: '+910000000005', role: 'sakhi', isActive: true }),
+      User.create({ name: 'Admin', phone: '+910000000006', role: 'admin', isActive: true, passwordHash: await hashPassword('Admin-Strong-Password-123'), email: 'admin@test.local' })
+    ]);
+    [approvedProfile, unapprovedProfile, anotherProfile] = await Promise.all([
+      SakhiProfile.create({ user: sakhi._id, village: 'A', district: 'D', state: 'UP', isApproved: true, capacityPerWeek: 1000, servicePincodes: ['226301'] }),
+      SakhiProfile.create({ user: unapprovedSakhi._id, village: 'B', district: 'D', state: 'UP', isApproved: false, capacityPerWeek: 1000, servicePincodes: ['226301'] }),
+      SakhiProfile.create({ user: anotherSakhi._id, village: 'C', district: 'D', state: 'UP', isApproved: true, capacityPerWeek: 1000, servicePincodes: ['226301'] })
+    ]);
+    service = await Service.create({
+      name: { hi: 'ब्लाउज', en: 'Blouse', mr: 'ब्लाउज' },
+      category: 'blouse',
+      priceMin: 250,
+      priceMax: 900,
+      estimatedDays: 3,
+      isActive: true
+    });
+    await SakhiServicePrice.create([
+      { sakhi: sakhi._id, service: service._id, price: 300, isActive: true },
+      { sakhi: unapprovedSakhi._id, service: service._id, price: 300, isActive: true },
+      { sakhi: anotherSakhi._id, service: service._id, price: 300, isActive: true }
+    ]);
+    await CommissionConfig.create({ percent: 5 });
+
+    customerAToken = issueAccessToken(String(customerA._id), 'customer', 0);
+    customerBToken = issueAccessToken(String(customerB._id), 'customer', 0);
+    sakhiToken = issueAccessToken(String(sakhi._id), 'sakhi', 0);
+    unapprovedSakhiToken = issueAccessToken(String(unapprovedSakhi._id), 'sakhi', 0);
+    anotherSakhiToken = issueAccessToken(String(anotherSakhi._id), 'sakhi', 0);
+    adminToken = issueAccessToken(String(admin._id), 'admin', 0);
+  }, 30000);
+
+  afterAll(async () => {
+    await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  });
+
+  test('1 server calculates price and strict create fields', async () => {
+    const created = await createOrder();
+    const stored = await Order.findById(created._id);
+    expect(stored!.totalAmount).toBe(600);
+    expect(stored!.commissionAmount).toBe(30);
+    expect(stored!.sakhiAmount).toBe(570);
+    const count = await Order.countDocuments();
+    for (const field of ['totalAmount', 'status', 'role', 'sakhi', 'commissionAmount']) {
+      const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+        serviceId: String(service._id), items: [{ quantity: 2 }], measurements: {}, fabricProvidedBy: 'customer',
+        deadline: new Date(Date.now() + 86400000).toISOString(), deliveryAddress: 'Test address', [field]: 1
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(await Order.countDocuments()).toBe(count);
+  });
+
+  test('2 IDOR returns 404 and customer list is isolated', async () => {
+    const created = await createOrder();
+    const id = created._id;
+    expect((await request(app).get(`/api/v1/orders/${id}`).set(auth(customerBToken))).status).toBe(404);
+    expect((await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(customerBToken)).send({ status: 'cancelled' })).status).toBe(404);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerBToken)).send({ orderId: id, rating: 5 })).status).toBe(404);
+    const list = await request(app).get('/api/v1/orders').set(auth(customerBToken));
+    expect(list.status).toBe(200);
+    expect(list.body.data).toEqual([]);
+    expect(String((await Order.findById(id))!.status)).toBe('assigned');
+  });
+
+  test('3 invalid customer transitions 409 and placed can be cancelled', async () => {
+    const created = await createOrder();
+    for (const status of ['completed', 'delivered', 'stitching']) {
+      const response = await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(customerAToken)).send({ status });
+      expect(response.status).toBe(409);
+      expect(response.body.code).toBe('INVALID_TRANSITION');
+    }
+    const cancelled = await request(app).patch(`/api/v1/orders/${created._id}/cancel`).set(auth(customerAToken)).send({});
+    expect(cancelled.status).toBe(200);
+  });
+
+  test('4 customer and Sakhi cannot use admin routes', async () => {
+    const customerRoutes = [
+      request(app).get('/api/v1/sakhis').set(auth(customerAToken)),
+      request(app).patch(`/api/v1/sakhis/${approvedProfile._id}/approval`).set(auth(customerAToken)).send({ isApproved: true }),
+      request(app).patch(`/api/v1/sakhis/${approvedProfile._id}/block`).set(auth(customerAToken)).send({ isBlocked: true }),
+      request(app).post('/api/v1/payouts').set(auth(customerAToken)).send({ sakhiId: approvedProfile._id }),
+      request(app).get('/api/v1/services/all').set(auth(customerAToken)),
+      request(app).post('/api/v1/services').set(auth(customerAToken)).send({})
+    ];
+    for (const pending of customerRoutes) expect((await pending).status).toBe(403);
+    const sakhiResponse = await request(app).get('/api/v1/sakhis').set(auth(sakhiToken));
+    expect(sakhiResponse.status).toBe(403);
+    expect((await request(app).get('/api/v1/sakhis')).status).toBe(401);
+  });
+
+  test('5 assignment visibility and whole flow', async () => {
+    const created = await createOrder();
+    expect((await request(app).get(`/api/v1/orders/${created._id}`).set(auth(sakhiToken))).status).toBe(200);
+    expect((await request(app).get('/api/v1/orders').set(auth(sakhiToken))).body.data.length).toBeGreaterThan(0);
+    await User.findByIdAndUpdate(sakhi._id, { $set: { isBlocked: false } });
+    expect((await request(app).get(`/api/v1/orders/${created._id}`).set(auth(sakhiToken))).status).toBe(200);
+    expect((await request(app).get(`/api/v1/orders/${created._id}`).set(auth(anotherSakhiToken))).status).toBe(404);
+
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/accept`).set(auth(sakhiToken))).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'stitching' })).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'ready' })).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'delivered' })).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(customerAToken)).send({ status: 'completed' })).status).toBe(200);
+  });
+
+  test('6 privacy and sensitive response fields', async () => {
+    const created = await createOrder();
+    await assign(created._id, String(approvedProfile._id));
+    const customerGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(customerAToken));
+    for (const field of ['commissionPercent', 'commissionAmount', 'sakhiAmount', 'payout']) expect(customerGet.text).not.toContain(field);
+    const sakhiGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(sakhiToken));
+    for (const field of ['commissionAmount', 'commissionPercent', 'advancePaid']) expect(sakhiGet.text).not.toContain(field);
+    const adminGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(adminToken));
+    expect(adminGet.status).toBe(200);
+    for (const field of ['commissionAmount', 'commissionPercent']) expect(adminGet.text).toContain(field);
+    for (const field of ['passwordHash', 'tokenVersion', 'failedLogins', 'lockUntil']) expect(customerGet.text).not.toContain(field);
+  });
+
+  test('7 payout only once and earnings', async () => {
+    const created = await createOrder();
+    await assign(created._id, String(approvedProfile._id));
+    await Order.updateMany({ _id: { $ne: created._id }, status: 'completed' }, { $set: { status: 'delivered' } });
+    await Order.findByIdAndUpdate(created._id, { $set: { status: 'completed' } });
+    const concurrent = await Promise.all([
+      request(app).post('/api/v1/payouts').set(auth(adminToken)).send({ sakhiId: approvedProfile._id }),
+      request(app).post('/api/v1/payouts').set(auth(adminToken)).send({ sakhiId: approvedProfile._id })
+    ]);
+    expect(concurrent.map(r => r.status).sort()).toEqual([201, 409]);
+    const first = concurrent.find(r => r.status === 201)!;
+    expect(first.body.data.amount).toBe(570);
+    const second = await request(app).post('/api/v1/payouts').set(auth(adminToken)).send({ sakhiId: approvedProfile._id });
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe('NOTHING_TO_PAY');
+    expect(await Payout.countDocuments()).toBe(1);
+    expect(String((await Order.findById(created._id))!.payout)).not.toBe('');
+    const payoutId = first.body.data._id;
+    expect((await request(app).patch(`/api/v1/payouts/${payoutId}/paid`).set(auth(adminToken)).send({ reference: 'UTR123' })).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/payouts/${payoutId}/paid`).set(auth(adminToken)).send({ reference: 'UTR123' })).status).toBe(409);
+    const earnings = await request(app).get('/api/v1/payouts/earnings').set(auth(sakhiToken));
+    expect(earnings.status).toBe(200);
+    expect(earnings.body.data.total).toBe(570);
+  });
+
+  test('8 reviews: owner, completion, one per order and rating', async () => {
+    const created = await createOrder();
+    await assign(created._id, String(approvedProfile._id));
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 5 })).status).toBe(409);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerBToken)).send({ orderId: created._id, rating: 5 })).status).toBe(404);
+    await Order.findByIdAndUpdate(created._id, { $set: { status: 'completed' } });
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 6 })).status).toBe(400);
+    const first = await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 5 });
+    if (first.status !== 201) console.log('review response', first.status, first.body);
+    expect(first.status).toBe(201);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 4 })).status).toBe(409);
+    const profile = await SakhiProfile.findById(approvedProfile._id);
+    expect(profile!.ratingCount).toBeGreaterThanOrEqual(1);
+  });
+
+  test('9 blocked token and tokenVersion; refresh reuse tested if configured', async () => {
+    expect((await request(app).get('/api/v1/auth/me').set(auth(customerBToken))).status).toBe(200);
+    await User.findByIdAndUpdate(customerB._id, { $set: { isBlocked: true } });
+    expect((await request(app).get('/api/v1/auth/me').set(auth(customerBToken))).status).toBe(401);
+    await User.findByIdAndUpdate(customerB._id, { $set: { isBlocked: false, tokenVersion: 1 } });
+    expect((await request(app).get('/api/v1/auth/me').set(auth(customerBToken))).status).toBe(401);
+  });
+
+  test('10 OTP enumeration, wrong/attempt/expiry/single-use/new-user/admin behavior', async () => {
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => {
+      sent.set(phone, code);
+    });
+    const known = await request(app).post('/api/v1/auth/request-otp').send({ phone: customerA.phone, purpose: 'login' });
+    const unknown = await request(app).post('/api/v1/auth/request-otp').send({ phone: '+919999900099', purpose: 'login' });
+    expect(known.status).toBe(202);
+    expect(unknown.status).toBe(202);
+    expect(known.body.message).toBe(unknown.body.message);
+
+    const wrongReq = await request(app).post('/api/v1/auth/request-otp').send({ phone: '+919999900098', purpose: 'login' });
+    expect(wrongReq.status).toBe(202);
+    const wrongCode = sent.get('+919999900098')!;
+    for (let i = 0; i < 5; i++) {
+      const wrong = await request(app).post('/api/v1/auth/verify-otp').send({
+        requestId: wrongReq.body.requestId, phone: '+919999900098', code: String((Number(wrongCode) + i + 1) % 1000000).padStart(6, '0'), role: 'customer'
+      });
+      expect(wrong.status).toBe(400);
+      expect(wrong.body.code).toBe('INVALID_OTP');
+    }
+    const correctAfterAttempts = await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: wrongReq.body.requestId, phone: '+919999900098', code: wrongCode, role: 'customer', name: 'Test User'
+    });
+    expect(correctAfterAttempts.status).toBe(400);
+
+    const expiredReq = await request(app).post('/api/v1/auth/request-otp').send({ phone: '+919999900097', purpose: 'login' });
+    await OtpRequest.updateOne({ _id: expiredReq.body.requestId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    expect((await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: expiredReq.body.requestId, phone: '+919999900097', code: sent.get('+919999900097'), role: 'customer', name: 'Test User'
+    })).status).toBe(400);
+
+    const singleReq = await request(app).post('/api/v1/auth/request-otp').send({ phone: customerA.phone, purpose: 'login' });
+    const singleCode = sent.get(customerA.phone)!;
+    expect((await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: singleReq.body.requestId, phone: customerA.phone, code: singleCode, role: 'customer'
+    })).status).toBe(200);
+    expect((await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: singleReq.body.requestId, phone: customerA.phone, code: singleCode, role: 'customer'
+    })).status).toBe(400);
+
+    const newPhone = '+919999900096';
+    const newReq = await request(app).post('/api/v1/auth/request-otp').send({ phone: newPhone, purpose: 'login' });
+    const nameRequired = await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: newReq.body.requestId, phone: newPhone, code: sent.get(newPhone), role: 'customer'
+    });
+    expect(nameRequired.status).toBe(400);
+    expect(nameRequired.body.code).toBe('NAME_REQUIRED');
+    expect((await OtpRequest.findById(newReq.body.requestId))!.usedAt).toBeNull();
+    expect((await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: newReq.body.requestId, phone: newPhone, code: sent.get(newPhone), role: 'customer', name: 'New Customer'
+    })).status).toBe(200);
+    expect((await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: newReq.body.requestId, phone: newPhone, code: sent.get(newPhone), role: 'admin'
+    })).status).toBe(400);
+
+    const before = sendSpy.mock.calls.length;
+    await request(app).post('/api/v1/auth/request-otp').send({ phone: admin.phone, purpose: 'login' });
+    expect(sendSpy.mock.calls.length).toBe(before);
+    sendSpy.mockRestore();
+  }, 15000);
+
+  test('11 OTP rate limits', async () => {
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async () => {});
+    const phone = '+919999900095';
+    for (let i = 0; i < 3; i++) {
+      expect((await request(app).post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' })).status).toBe(202);
+    }
+    expect((await request(app).post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' })).status).toBe(429);
+
+    for (let i = 0; i < 10; i++) {
+      await request(app).post('/api/v1/auth/request-otp').send({ phone: `+91999990${String(i).padStart(4, '0')}`, purpose: 'login' });
+    }
+    expect((await request(app).post('/api/v1/auth/request-otp').send({ phone: '+919999909999', purpose: 'login' })).status).toBe(429);
+    sendSpy.mockRestore();
+  });
+
+  test('12 admin login lockout and enumeration', async () => {
+    const wrong = await request(app).post('/api/v1/auth/admin/login').send({ identifier: admin.email, password: 'wrong-password-123' });
+    expect(wrong.status).toBe(401);
+    for (let i = 0; i < 4; i++) {
+      await request(app).post('/api/v1/auth/admin/login').send({ identifier: admin.email, password: 'wrong-password-123' });
+    }
+    const locked = await request(app).post('/api/v1/auth/admin/login').send({ identifier: admin.email, password: 'Admin-Strong-Password-123' });
+    expect(locked.status).toBe(429);
+    const unknown = await request(app).post('/api/v1/auth/admin/login').send({ identifier: 'unknown@test.local', password: 'wrong-password-123' });
+    expect(unknown.status).toBe(wrong.status);
+    expect(unknown.body.message).toBe(wrong.body.message);
+  }, 15000);
+
+  test('13 refresh rotation, reuse, logout and logout-all', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const phone = '+919999900094';
+    const otpReq = await request(app).post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    await request(app).post('/api/v1/auth/verify-otp').send({
+      requestId: otpReq.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Refresh Customer'
+    });
+    const agent = request.agent(app);
+    const refreshPhone = '+919999900093';
+    const otpReqAgent = await agent.post('/api/v1/auth/request-otp').send({ phone: refreshPhone, purpose: 'login' });
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({
+      requestId: otpReqAgent.body.requestId, phone: '+919999900093', code: sent.get('+919999900093'), role: 'customer', name: 'Cookie Customer'
+    });
+    expect(verified.status).toBe(200);
+    const oldCookie = ((verified.headers['set-cookie'] as unknown) as string[])[0].split(';')[0];
+    const oldValue = oldCookie.slice(oldCookie.indexOf('=') + 1);
+
+    const firstRefresh = await agent.post('/api/v1/auth/refresh');
+    expect(firstRefresh.status).toBe(200);
+    const newCookie = ((firstRefresh.headers['set-cookie'] as unknown) as string[])[0].split(';')[0];
+    const newValue = newCookie.slice(newCookie.indexOf('=') + 1);
+    expect(newValue).not.toBe(oldValue);
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', oldCookie)).status).toBe(200);
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', newCookie)).status).toBe(200);
+    sendSpy.mockRestore();
+
+    const rawRefreshes = await mongoose.connection.collection('refreshtokens').find().toArray();
+    expect(rawRefreshes.every(record => record.tokenHash !== undefined)).toBe(true);
+    expect(rawRefreshes.some(record => record.tokenHash === oldValue || record.tokenHash === newValue)).toBe(false);
+  });
+
+  test('14 concurrency and status matrix', async () => {
+    const statuses = ['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected'];
+    const roles = ['customer', 'sakhi', 'admin'] as const;
+    const tokens = { customer: customerAToken, sakhi: sakhiToken, admin: adminToken };
+    const allowed: Record<string, Partial<Record<string, string[]>>> = {
+      placed: { assigned: ['admin'], cancelled: ['customer', 'admin'] },
+      assigned: { accepted: ['sakhi'], rejected: ['sakhi'], cancelled: ['customer', 'admin'] },
+      accepted: { stitching: ['sakhi', 'admin'] },
+      stitching: { ready: ['sakhi', 'admin'] },
+      ready: { delivered: ['sakhi', 'admin'] },
+      delivered: { completed: ['customer', 'admin'] },
+      completed: {},
+      cancelled: {},
+      rejected: { placed: ['admin'] }
+    };
+
+    for (const from of statuses) {
+      for (const role of roles) {
+        for (const target of statuses) {
+          const created = await createOrder();
+          await Order.findByIdAndUpdate(created._id, { $set: { status: from, sakhi: approvedProfile._id } });
+          const response = await request(app)
+            .patch(`/api/v1/orders/${created._id}/status`)
+            .set(auth(tokens[role]))
+            .send({ status: target });
+          const expected = target === 'assigned'
+            ? 400
+            : allowed[from]?.[target]?.includes(role) ? 200 : 409;
+          expect(response.status).toBe(expected);
+        }
+      }
+    }
+
+    const assigned = await createOrder();
+    await assign(assigned._id, String(approvedProfile._id));
+    const concurrent = await Promise.all([
+      request(app).patch(`/api/v1/orders/${assigned._id}/status`).set(auth(sakhiToken)).send({ status: 'accepted' }),
+      request(app).patch(`/api/v1/orders/${assigned._id}/status`).set(auth(adminToken)).send({ status: 'cancelled' })
+    ]);
+    expect(concurrent.map(response => response.status).sort()).toEqual([200, 409]);
+
+    const reviewed = await createOrder();
+    await assign(reviewed._id, String(approvedProfile._id));
+    await Order.findByIdAndUpdate(reviewed._id, { $set: { status: 'completed' } });
+    const reviews = await Promise.all([
+      request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: reviewed._id, rating: 5 }),
+      request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: reviewed._id, rating: 5 })
+    ]);
+    expect(reviews.map(response => response.status).sort()).toEqual([201, 409]);
+  }, 120000);
+
+  test('15 admin route role and id matrix', async () => {
+    const routes = [
+      { method: 'get', path: '/api/v1/sakhis' },
+      { method: 'patch', path: `/api/v1/sakhis/${approvedProfile._id}/approval`, body: { isApproved: true } },
+      { method: 'patch', path: `/api/v1/sakhis/${approvedProfile._id}/block`, body: { isBlocked: false } }
+    ];
+    for (const route of routes) {
+      const noToken = await (request(app) as any)[route.method](route.path).send(route.body);
+      expect(noToken.status).toBe(401);
+      expect((await (request(app) as any)[route.method](route.path).set(auth(customerAToken)).send(route.body)).status).toBe(403);
+      expect((await (request(app) as any)[route.method](route.path).set(auth(sakhiToken)).send(route.body)).status).toBe(403);
+      expect((await (request(app) as any)[route.method](route.path).set(auth(adminToken)).send(route.body)).status).toBe(200);
+    }
+
+    for (const path of [
+      `/api/v1/sakhis/not-an-id/approval`,
+      `/api/v1/sakhis/not-an-id/block`
+    ]) {
+      expect((await request(app).patch(path).set(auth(adminToken)).send({ isApproved: true })).status).toBe(400);
+    }
+    for (const path of [
+      `/api/v1/sakhis/111111111111111111111111/approval`,
+      `/api/v1/sakhis/111111111111111111111111/block`
+    ]) {
+      const body = path.endsWith('/block') ? { isBlocked: false } : { isApproved: true };
+      expect((await request(app).patch(path).set(auth(adminToken)).send(body)).status).toBe(404);
+    }
+  });
+
+  test('A1 verify-otp sets refresh cookie and refresh rotates it', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const agent = request.agent(app);
+    const phone = '+919999901001';
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    expect(otp.status).toBe(202);
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Refresh A1' });
+    expect(verified.status).toBe(200);
+    const oldCookie = (verified.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    expect(oldCookie).toMatch(/^refreshToken=/);
+    const refreshed = await agent.post('/api/v1/auth/refresh');
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.accessToken).toBeTruthy();
+    const newCookie = (refreshed.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    expect(newCookie).not.toBe(oldCookie);
+    sendSpy.mockRestore();
+  });
+
+  test('A2 replay of old refresh cookie during grace is accepted', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const agent = request.agent(app);
+    const phone = '+919999901002';
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Refresh A2' });
+    const oldCookie = (verified.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    const refreshed = await agent.post('/api/v1/auth/refresh');
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', oldCookie)).status).toBe(200);
+    expect(refreshed.status).toBe(200);
+    sendSpy.mockRestore();
+  });
+
+  test('A3 refresh collection stores only hashes', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const agent = request.agent(app);
+    const phone = '+919999901003';
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Refresh A3' });
+    const cookie = (verified.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    const raw = cookie.slice(cookie.indexOf('=') + 1);
+    const records = await mongoose.connection.collection('refreshtokens').find().toArray();
+    expect(JSON.stringify(records)).not.toContain(raw);
+    expect(records.every(record => typeof record.tokenHash === 'string')).toBe(true);
+    sendSpy.mockRestore();
+  });
+
+  test('A4 logout revokes refresh token and clears cookie', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const agent = request.agent(app);
+    const phone = '+919999901004';
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Refresh A4' });
+    const loggedOut = await agent.post('/api/v1/auth/logout');
+    expect(loggedOut.status).toBe(200);
+    expect(String(loggedOut.headers['set-cookie'])).toContain('refreshToken=');
+    expect((await agent.post('/api/v1/auth/refresh')).status).toBe(401);
+    sendSpy.mockRestore();
+  });
+
+  test('A5 logout-all revokes old access and all refresh cookies', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const agents = [request.agent(app), request.agent(app)];
+    const results = [];
+    for (const agent of agents) {
+      const otp = await agent.post('/api/v1/auth/request-otp').send({ phone: '+919999901005', purpose: 'login' });
+      results.push(await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone: '+919999901005', code: sent.get('+919999901005'), role: 'customer', name: 'Refresh A5' }));
+    }
+    expect(results.map(r => r.status)).toEqual([200, 200]);
+    const oldAccess = results[0].body.accessToken;
+    expect((await request(app).post('/api/v1/auth/logout-all').set(auth(oldAccess))).status).toBe(200);
+    expect((await request(app).get('/api/v1/auth/me').set(auth(oldAccess))).status).toBe(401);
+    for (const agent of agents) expect((await agent.post('/api/v1/auth/refresh')).status).toBe(401);
+    sendSpy.mockRestore();
+  });
+
+  test('A6 blocked customer and Sakhi refresh is rejected', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    for (const [phone, role, name] of [['+919999901006', 'customer', 'Blocked Customer'], ['+919999901007', 'sakhi', 'Blocked Sakhi']] as const) {
+      const agent = request.agent(app);
+      const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+      const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role, name });
+      expect(verified.status).toBe(200);
+      await User.updateOne({ phone }, { $set: { isBlocked: true } });
+      expect((await agent.post('/api/v1/auth/refresh')).status).toBe(401);
+    }
+    sendSpy.mockRestore();
+  });
+
+  test('B7 real per-phone OTP limit and IP isolation', async () => {
+    await OtpRequest.deleteMany({});
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async () => {});
+    const phone = '+919999901008';
+    for (let i = 0; i < 3; i++) expect((await request(app).post('/api/v1/auth/request-otp').set('x-sakhi-real-rate-limit', '1').send({ phone, purpose: 'login' })).status).toBe(202);
+    expect((await request(app).post('/api/v1/auth/request-otp').set('x-sakhi-real-rate-limit', '1').send({ phone, purpose: 'login' })).status).toBe(429);
+    expect((await request(app).post('/api/v1/auth/request-otp').set('x-sakhi-real-rate-limit', '1').send({ phone: '+919999901009', purpose: 'login' })).status).toBe(202);
+    sendSpy.mockRestore();
+  });
+
+  test('B8 real per-IP OTP limit', async () => {
+    await OtpRequest.deleteMany({});
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async () => {});
+    for (let i = 0; i < 10; i++) {
+      expect((await request(app).post('/api/v1/auth/request-otp').set('x-sakhi-real-rate-limit', '1').send({ phone: `+919999902${String(i).padStart(3, '0')}`, purpose: 'login' })).status).toBe(202);
+    }
+    expect((await request(app).post('/api/v1/auth/request-otp').set('x-sakhi-real-rate-limit', '1').send({ phone: '+919999902999', purpose: 'login' })).status).toBe(429);
+    sendSpy.mockRestore();
+  });
+
+  test('C9 auth flow logs contain no sensitive values', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const captured: string[] = [];
+    const writeSpy = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: any) => {
+      captured.push(String(chunk));
+      return true;
+    }) as any);
+    const agent = request.agent(app);
+    const phone = '+919999901010';
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Log Privacy' });
+    const refreshCookie = (verified.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    const refreshRaw = refreshCookie.slice(refreshCookie.indexOf('=') + 1);
+    const accessToken = verified.body.accessToken;
+    await agent.post('/api/v1/auth/refresh');
+    await agent.post('/api/v1/auth/logout');
+    await request(app).post('/api/v1/auth/admin/login').send({ identifier: admin.email, password: 'wrong-password-123' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const output = captured.join('');
+    expect(output).not.toContain(sent.get(phone));
+    expect(output).not.toContain(accessToken);
+    expect(output).not.toContain(refreshRaw);
+    expect(output).not.toContain('wrong-password-123');
+    expect(output).not.toContain(phone);
+    expect(output).not.toContain(phone.slice(-10));
+    writeSpy.mockRestore();
+    sendSpy.mockRestore();
+  });
+
+  test('D10 auth responses contain no sensitive fields', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const phone = '+919999901011';
+    const agent = request.agent(app);
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Response Privacy' });
+    const refreshed = await agent.post('/api/v1/auth/refresh');
+    const me = await agent.get('/api/v1/auth/me').set(auth(verified.body.accessToken));
+    const updated = await agent.patch('/api/v1/auth/update-me').set(auth(verified.body.accessToken)).send({ name: 'Response Privacy Updated' });
+    const adminLogin = await request(app).post('/api/v1/auth/admin/login').send({ identifier: admin.email, password: 'Admin-Strong-Password-123' });
+    for (const response of [verified, refreshed, me, updated, adminLogin]) {
+      for (const field of ['passwordHash', 'tokenVersion', 'failedLogins', 'failedLoginAttempts', 'lockUntil']) {
+        expect(response.text).not.toContain(field);
+      }
+    }
+    sendSpy.mockRestore();
+  });
+
+  test('refresh grace allows immediate rotated-token reuse without revoking family', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const agent = request.agent(app);
+    const phone = '+919999901012';
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Grace Customer' });
+    expect(verified.status).toBe(200);
+    const oldCookie = (verified.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    const rotated = await agent.post('/api/v1/auth/refresh');
+    expect(rotated.status).toBe(200);
+    const gracefulReuse = await request(app).post('/api/v1/auth/refresh').set('Cookie', oldCookie);
+    expect(gracefulReuse.status).toBe(200);
+    sendSpy.mockRestore();
+  });
+
+  test('refresh reuse after grace revokes family', async () => {
+    await OtpRequest.deleteMany({});
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => { sent.set(phone, code); });
+    const agent = request.agent(app);
+    const phone = '+919999901013';
+    const otp = await agent.post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+    const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Grace Expiry' });
+    expect(verified.status).toBe(200);
+    const oldCookie = (verified.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    expect((await agent.post('/api/v1/auth/refresh')).status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 10_100));
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', oldCookie)).status).toBe(401);
+    sendSpy.mockRestore();
+  }, 15000);
+
+  test('pricing model: client cannot supply price fields', async () => {
+    const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226301',
+      price: 1,
+      items: [{ quantity: 1 }],
+      measurements: { chest: 36 },
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    });
+    expect(response.status).toBe(400);
+  });
+
+  test('pricing model: server total and snapshot survive Sakhi price change', async () => {
+    const created = await createOrder();
+    const order = await Order.findById(created._id);
+    expect(order!.unitPrice).toBe(300);
+    expect(order!.totalAmount).toBe(600);
+    await SakhiServicePrice.updateOne({ sakhi: sakhi._id, service: service._id }, { $set: { price: 350 } });
+    const unchanged = await Order.findById(created._id);
+    expect(unchanged!.unitPrice).toBe(300);
+    expect(unchanged!.totalAmount).toBe(600);
+  });
+
+  test('pricing model: Sakhi price band and ownership', async () => {
+    const out = await request(app).put('/api/v1/sakhis/me/prices').set(auth(sakhiToken)).send({
+      prices: [{ serviceId: String(service._id), price: 1000, isActive: true }]
+    });
+    expect(out.status).toBe(400);
+    expect(out.body.message).toContain('250');
+    expect(out.body.message).toContain('900');
+
+    const cross = await request(app).put('/api/v1/sakhis/me/prices').set(auth(sakhiToken)).send({
+      prices: [{ serviceId: String(service._id), price: 300, isActive: true, sakhiId: String(anotherSakhi._id) }]
+    });
+    expect([400, 403, 404]).toContain(cross.status);
+  });
+
+  test('pricing model: public listing privacy and pincode filter', async () => {
+    await SakhiProfile.updateOne({ _id: approvedProfile._id }, { $set: { servicePincodes: ['226301'], isApproved: true, reservedCount: 0 } });
+    await SakhiProfile.updateOne({ _id: unapprovedProfile._id }, { $set: { servicePincodes: ['226301'], isApproved: false } });
+    await User.updateOne({ _id: sakhi._id }, { $set: { isActive: true, isBlocked: false } });
+    const response = await request(app).get(`/api/v1/services/${service._id}/sakhis?pincode=226301`);
+    expect(response.status).toBe(200);
+    expect(response.body.data.some((item: any) => String(item.sakhiId) === String(approvedProfile._id))).toBe(true);
+    expect(JSON.stringify(response.body)).not.toContain(sakhi.phone);
+    expect(JSON.stringify(response.body)).not.toContain(sakhi.name);
+    expect((await request(app).get(`/api/v1/services/${service._id}/sakhis?pincode=abc`)).status).toBe(400);
+  });
+
+  test('pricing model: invalid Sakhi eligibility creates no order', async () => {
+    const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(unapprovedProfile._id),
+      deliveryPincode: '226301',
+      items: [{ quantity: 1 }],
+      measurements: {},
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.status).toBeLessThan(500);
+  });
+
+  test('pricing model: last capacity slot is race-safe', async () => {
+    await SakhiProfile.updateOne({ _id: approvedProfile._id }, { $set: { capacityPerWeek: 1, reservedCount: 0, reservationWeekStart: null } });
+    const payload = {
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226301',
+      items: [{ quantity: 1 }],
+      measurements: {},
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    };
+    const results = await Promise.all([
+      request(app).post('/api/v1/orders').set(auth(customerAToken)).send(payload),
+      request(app).post('/api/v1/orders').set(auth(customerAToken)).send(payload)
+    ]);
+    expect(results.map(result => result.status).sort()).toEqual([201, 409]);
+  });
+});

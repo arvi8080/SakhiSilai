@@ -14,6 +14,9 @@ export const Footer: React.FC<FooterProps> = ({ setActiveTab }) => {
     { key: 'custom_request', label: lang === 'hi' ? 'कस्टम डिजाइन' : 'Custom Design' },
     { key: 'how_it_works', label: lang === 'hi' ? 'कैसे काम करता है' : 'How It Works' },
     { key: 'about', label: lang === 'hi' ? 'हमारे बारे में' : 'About Us' },
+    { key: 'privacy', label: lang === 'hi' ? 'गोपनीयता नीति' : 'Privacy Policy' },
+    { key: 'terms', label: lang === 'hi' ? 'नियम और शर्तें' : 'Terms' },
+    { key: 'refund_policy', label: lang === 'hi' ? 'रिफंड नीति' : 'Refund & Alteration' },
   ];
 
   return (

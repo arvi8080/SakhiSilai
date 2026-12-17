@@ -22,20 +22,8 @@ frontend/.env
 frontend/.env.local
 backend/.env
 backend/.env.local
-firebase.ts
-**/firebase.ts
-!**/firebase.ts.example
 
 
-# Persistent Local Database Files & Journals
-backend/data/*.db
-backend/data/*.db-wal
-backend/data/*.db-shm
-*.db
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite3
 
 # Logs & Diagnostic Reports
 logs/

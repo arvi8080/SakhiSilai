@@ -11,6 +11,7 @@ import { ServicesPage } from './pages/public/ServicesPage';
 import { HowItWorksPage } from './pages/public/HowItWorksPage';
 import { AboutPage } from './pages/public/AboutPage';
 import { ContactPage } from './pages/public/ContactPage';
+import { PrivacyPolicyPage, TermsPage, RefundPolicyPage } from './pages/public/LegalPages';
 import { AuthPages } from './pages/public/AuthPages';
 import { FindTailorsPage } from './pages/customer/FindTailorsPage';
 import { TailorProfilePage } from './pages/customer/TailorProfilePage';
@@ -27,6 +28,7 @@ const AppContent: React.FC = () => {
   const { currentRole, isLoggedIn, setPendingRedirectTab, setPendingTailorId, setRedirectNotice } = useAuth();
 
   const [activeTab, setActiveTab] = useState<string>('home');
+  const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   const previousRole = useRef(currentRole);
   const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem('sakhisilai-theme') === 'dark');
   const [selectedTailorId, setSelectedTailorId] = useState<string>('');
@@ -38,6 +40,17 @@ const AppContent: React.FC = () => {
     document.documentElement.classList.toggle('dark', isDarkMode);
     localStorage.setItem('sakhisilai-theme', isDarkMode ? 'dark' : 'light');
   }, [isDarkMode]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (previousRole.current === 'customer' && currentRole === 'tailor') {
@@ -124,7 +137,13 @@ const AppContent: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-stone-800 flex flex-col justify-between selection:bg-[#D9534F] selection:text-white">
+    <div className="min-h-screen bg-[#FFFDF7] text-[#24324A] flex flex-col justify-between selection:bg-[#D89B24] selection:text-[#24324A]">
+      <a href="#main-content" className="skip-link">Skip to main content</a>
+      {isOffline && (
+        <div role="status" aria-live="polite" className="network-banner">
+          You are offline. Saved information is still available; reconnect to continue.
+        </div>
+      )}
       <div>
         {/* Navigation Bar */}
         <Navbar
@@ -133,9 +152,8 @@ const AppContent: React.FC = () => {
           isDarkMode={isDarkMode}
           onToggleTheme={() => setIsDarkMode(current => !current)}
         />
-
         {/* Main Content Area */}
-        <main className="pt-6">
+        <main id="main-content" className="pt-4 md:pt-6" tabIndex={-1}>
           {activeTab === 'home' && (
             <Home
               setActiveTab={handleNavigate}
@@ -165,6 +183,9 @@ const AppContent: React.FC = () => {
           {activeTab === 'contact' && (
             <ContactPage />
           )}
+          {activeTab === 'privacy' && <PrivacyPolicyPage />}
+          {activeTab === 'terms' && <TermsPage />}
+          {activeTab === 'refund_policy' && <RefundPolicyPage />}
 
           {activeTab === 'auth' && (
             <AuthPages

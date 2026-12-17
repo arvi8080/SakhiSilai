@@ -14,7 +14,6 @@ export const translations = {
     register: "Register",
     logout: "Logout",
     dashboard: "Dashboard",
-    switchRole: "Switch Role Demo",
     customerView: "Customer View",
     tailorView: "Tailor View",
     adminView: "Admin View",
@@ -118,7 +117,16 @@ export const translations = {
 
     // Footer
     taglineShort: "Ghar Se Hunar, Apni Kamai.",
-    copyright: "© 2026 SakhiSilai. Empowering Rural Women Entrepreneurs."
+    copyright: "© 2026 SakhiSilai. Empowering Rural Women Entrepreneurs.",
+    orderSlipSample: "Order slip • sample",
+    orderSlipService: "Service",
+    orderSlipBlouse: "Blouse stitching",
+    orderSlipDue: "Due",
+    orderSlipDueDate: "18 Dec",
+    orderSlipChest: "Chest",
+    orderSlipWaist: "Waist",
+    orderSlipInches: "in",
+    orderSlipEarning: "Sakhi earning"
   },
 
   hi: {
@@ -136,7 +144,6 @@ export const translations = {
     register: "पंजीकरण",
     logout: "लॉगआउट",
     dashboard: "डैशबोर्ड",
-    switchRole: "रोल बदलें (डेमो)",
     customerView: "ग्राहक दृश्य",
     tailorView: "दर्जी दृश्य",
     adminView: "एडमिन दृश्य",
@@ -240,6 +247,26 @@ export const translations = {
 
     // Footer
     taglineShort: "घर से हुनर, अपनी कमाई।",
-    copyright: "© 2026 सखीसिलाई। ग्रामीण महिला उद्यमियों का सशक्तिकरण।"
-  }
+    copyright: "© 2026 सखीसिलाई। ग्रामीण महिला उद्यमियों का सशक्तिकरण।",
+    orderSlipSample: "ऑर्डर पर्ची • नमूना",
+    orderSlipService: "काम",
+    orderSlipBlouse: "ब्लाउज सिलाई",
+    orderSlipDue: "तारीख",
+    orderSlipDueDate: "18 दिसंबर",
+    orderSlipChest: "छाती",
+    orderSlipWaist: "कमर",
+    orderSlipInches: "इंच",
+    orderSlipEarning: "सखी की कमाई"
+  },
+  mr: {
+    orderSlipSample: "ऑर्डर पर्ची • नमुना",
+    orderSlipService: "काम",
+    orderSlipBlouse: "ब्लाउज शिवणकाम",
+    orderSlipDue: "तारीख",
+    orderSlipDueDate: "18 डिसेंबर",
+    orderSlipChest: "छाती",
+    orderSlipWaist: "कंबर",
+    orderSlipInches: "इंच",
+    orderSlipEarning: "सखीची कमाई"
+  } as Record<string, string>
 };

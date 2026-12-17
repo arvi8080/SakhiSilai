@@ -26,6 +26,16 @@ export const LanguageToggle: React.FC = () => {
       >
         <span>हिंदी</span>
       </button>
+      <button
+        onClick={() => setLang('mr')}
+        className={`px-3 py-1 text-xs font-semibold rounded-full transition-all flex items-center gap-1 ${
+          lang === 'mr'
+            ? 'bg-[#D9534F] text-white shadow-sm'
+            : 'text-stone-600 hover:text-stone-900'
+        }`}
+      >
+        <span>मराठी</span>
+      </button>
     </div>
   );
 };

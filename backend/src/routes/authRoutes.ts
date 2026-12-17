@@ -1,219 +1,296 @@
-import { Router, Request, Response } from 'express';
-import { randomUUID } from 'crypto';
-import { db } from '../data/db';
-import { sqlite } from '../data/database';
-import type { User, TailorProfile } from '../types';
-import { asyncHandler, hashPassword, issueAccessToken, requireAuth, requireRole, verifyPassword, AuthenticatedRequest } from '../middleware/auth';
+import { Router, type Request, type Response } from 'express';
+import { randomBytes, createHash } from 'crypto';
+import jwt from 'jsonwebtoken';
+import { z } from 'zod';
+import { User } from '../models/User.js';
+import { OtpRequest } from '../models/OtpRequest.js';
+import { RefreshToken } from '../models/RefreshToken.js';
+import { SakhiProfile } from '../models/SakhiProfile.js';
+import { otpService } from '../services/otpService.js';
+import { writeAudit } from '../services/auditService.js';
+import { asyncHandler, hashPassword, verifyPassword, issueAccessToken, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 
 export const authRouter = Router();
 
-// POST /api/auth/login
-authRouter.post('/login', asyncHandler(async (req: Request, res: Response) => {
-  const { emailOrPhone, phone, email, password } = req.body;
-  const input = (emailOrPhone || email || phone || '').trim().toLowerCase();
+const phoneSchema = z.string().regex(/^\+?[0-9]{10,15}$/);
+const requestOtpSchema = z.object({
+  phone: phoneSchema,
+  purpose: z.enum(['login', 'verify']).default('login')
+}).strict();
+const verifyOtpSchema = z.object({
+  requestId: z.string().regex(/^[a-f0-9]{24}$/i),
+  phone: phoneSchema,
+  code: z.string().regex(/^[0-9]{6}$/),
+  role: z.enum(['customer', 'sakhi']).default('customer'),
+  name: z.string().trim().min(2).max(100).optional(),
+  village: z.string().trim().min(1).max(100).optional(),
+  district: z.string().trim().min(1).max(100).optional(),
+  state: z.string().trim().min(1).max(100).optional()
+}).strict();
+const adminLoginSchema = z.object({
+  identifier: z.string().trim().min(3).max(254),
+  password: z.string().min(12).max(128)
+}).strict();
 
-  if (!input || typeof password !== 'string' || password.length < 1 || input.length > 254) {
-    return res.status(400).json({ success: false, message: 'Enter a valid email or phone and password.' });
-  }
+function hashToken(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
 
-  const user = db.users.find(u =>
-    (u.email && u.email.toLowerCase() === input) ||
-    (u.phone && u.phone.toLowerCase() === input)
-  );
-
-  const storedPassword = (user as (User & { password?: string }) | undefined)?.password;
-  if (!user || !storedPassword) {
-    return res.status(401).json({ success: false, message: 'Invalid email or password.' });
-  }
-
-  const passwordValid = await verifyPassword(password, storedPassword);
-  if (!passwordValid && !storedPassword.startsWith('scrypt$') && storedPassword === password) {
-    db.updateUserPasswordById(user.id, await hashPassword(password));
-  } else if (!passwordValid) {
-    return res.status(401).json({ success: false, message: 'Invalid email or password.' });
-  }
-
-  const { password: _password, ...safeUser } = user as User & { password?: string };
-  res.json({
-    success: true,
-    message: 'Authenticated successfully',
-    token: issueAccessToken(user.id, user.role),
-    data: safeUser
-  });
-}));
-
-// GET /api/auth/me
-authRouter.get('/me', requireAuth, (req: Request, res: Response) => {
-  const userId = (req as AuthenticatedRequest).auth!.userId;
-  const user = db.users.find(u => u.id === userId);
-  if (!user) {
-    return res.status(404).json({ success: false, message: 'User not found' });
-  }
-  const { password: _password, ...safeUser } = user as User & { password?: string };
-  res.json({
-    success: true,
-    token: issueAccessToken(user.id, user.role),
-    data: safeUser
-  });
-});
-
-// PATCH /api/auth/profile/avatar
-authRouter.patch('/profile/avatar', requireAuth, (req: Request, res: Response) => {
-  const userId = (req as AuthenticatedRequest).auth!.userId;
-  const user = db.users.find(candidate => candidate.id === userId);
-  if (!user) {
-    return res.status(404).json({ success: false, message: 'User not found' });
-  }
-
-  const avatar = req.body.avatar;
-  if (
-    typeof avatar !== 'string' ||
-    avatar.length > 80_000 ||
-    (avatar !== '' && !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar))
-  ) {
-    return res.status(400).json({ success: false, message: 'Choose a valid JPEG photo under 55 KB or remove the current photo' });
-  }
-
-  sqlite.transaction(() => {
-    db.updateUserAvatarById(userId, avatar);
-    if (user.role === 'tailor') db.updateTailorAvatarByUserId(userId, avatar);
-  })();
-
-  const updatedUser = db.users.find(candidate => candidate.id === userId)!;
-  const { password: _password, ...safeUser } = updatedUser as User & { password?: string };
-  res.json({ success: true, message: 'Profile photo updated', data: safeUser });
-});
-
-authRouter.get('/customers', requireAuth, requireRole('admin'), (_req: Request, res: Response) => {
-  const customers = db.users.filter(u => u.role === 'customer');
-  res.json({
-    success: true,
-    count: customers.length,
-    data: customers.map(customer => {
-      const { password: _password, ...safeUser } = customer as User & { password?: string };
-      return safeUser;
-    })
-  });
-});
-
-// POST /api/auth/forgot-password
-authRouter.post('/forgot-password', (_req: Request, res: Response) => {
-  res.status(503).json({ success: false, message: 'Secure password recovery is not configured yet' });
-});
-
-// POST /api/auth/reset-password
-authRouter.post('/reset-password', (_req: Request, res: Response) => {
-  res.status(503).json({ success: false, message: 'Secure password recovery is not configured yet' });
-});
-
-// POST /api/auth/register (General Customer / User registration)
-authRouter.post('/register', asyncHandler(async (req: Request, res: Response) => {
-  const { name, phone, email, password, role, state, district, village } = req.body;
-  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
-
-  if (
-    typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100 ||
-    !/^\S+@\S+\.\S+$/.test(cleanEmail) ||
-    !/^\+?[0-9]{10,15}$/.test(cleanPhone) ||
-    typeof password !== 'string' || password.length < 12 || password.length > 128 ||
-    typeof village !== 'string' || village.trim().length < 2 || village.length > 100 ||
-    typeof district !== 'string' || district.trim().length < 2 || district.length > 100
-  ) {
-    return res.status(400).json({ success: false, message: 'Please provide valid account details and a password of at least 12 characters.' });
-  }
-
-  const existingUser = db.users.find(u =>
-    (u.phone && u.phone === cleanPhone) || (u.email && u.email.toLowerCase() === cleanEmail)
-  );
-  if (existingUser) {
-    return res.status(400).json({ success: false, message: 'User with this phone number or email already exists' });
-  }
-
-  const newUserId = `u_${randomUUID()}`;
-  const newUser: User & { password?: string } = {
-    id: newUserId,
-    name: name.trim(),
-    phone: cleanPhone,
-    email: cleanEmail,
-    password: await hashPassword(password),
-    role: 'customer',
-    state: typeof state === 'string' && state.length <= 100 ? state : 'Uttar Pradesh',
-    district: district.trim(),
-    village: village.trim(),
-    createdAt: new Date().toISOString(),
-    isVerified: true
+function refreshCookieOptions() {
+  const production = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    secure: production,
+    sameSite: (production ? 'strict' : 'lax') as 'strict' | 'lax',
+    path: '/api/v1/auth',
+    maxAge: 7 * 24 * 60 * 60_000
   };
+}
 
-  db.addUser(newUser);
-
-  const { password: _password, ...safeUser } = newUser;
-  res.status(201).json({
-    success: true,
-    message: 'User registered successfully in database',
-    token: issueAccessToken(newUser.id, newUser.role),
-    data: safeUser
+async function issueSession(res: Response, userId: string, role: 'customer' | 'sakhi' | 'admin', existingFamilyId?: string) {
+  const user = await User.findById(userId).select('tokenVersion').lean();
+  const accessToken = issueAccessToken(userId, role, Number((user as any)?.tokenVersion ?? 0));
+  const refreshToken = randomBytes(48).toString('base64url');
+  const familyId = existingFamilyId || randomBytes(16).toString('hex');
+  await RefreshToken.create({
+    user: userId,
+    tokenHash: hashToken(refreshToken),
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000),
+    familyId
   });
-}));
+  res.cookie('refreshToken', refreshToken, refreshCookieOptions());
+  return { accessToken, refreshToken };
+}
 
-// POST /api/auth/register-tailor
-authRouter.post('/register-tailor', requireAuth, requireRole('customer'), (req: Request, res: Response) => {
-  const auth = (req as AuthenticatedRequest).auth!;
-  const user = db.users.find(candidate => candidate.id === auth.userId);
-  const { addressApprox, bio, experienceYears, servicesOffered, startingPrice } = req.body;
-  if (!user) return res.status(404).json({ success: false, message: 'Account not found' });
-  if (db.tailors.some(tailor => tailor.userId === user.id)) {
-    return res.status(409).json({ success: false, message: 'A tailor application already exists for this account' });
-  }
-  if ((typeof addressApprox === 'string' && addressApprox.length > 300) ||
-    (typeof bio === 'string' && bio.length > 1000) ||
-    (experienceYears !== undefined && (!Number.isInteger(Number(experienceYears)) || Number(experienceYears) < 0 || Number(experienceYears) > 60)) ||
-    (startingPrice !== undefined && (!Number.isFinite(Number(startingPrice)) || Number(startingPrice) < 100 || Number(startingPrice) > 100000)) ||
-    (servicesOffered !== undefined && (!Array.isArray(servicesOffered) || servicesOffered.length > 20 || servicesOffered.some((service: unknown) => typeof service !== 'string' || service.length > 100)))) {
-    return res.status(400).json({ success: false, message: 'Tailor application details are invalid' });
-  }
-
-  const newTailor: TailorProfile = {
-    id: `t_${randomUUID()}`,
-    userId: user.id,
+function safeUser(user: any) {
+  return {
+    id: String(user._id),
     name: user.name,
     phone: user.phone,
-    avatar: user.avatar || '',
-    state: user.state,
-    district: user.district,
-    village: user.village,
-    addressApprox: typeof addressApprox === 'string' && addressApprox.trim() ? addressApprox.trim() : `${user.village}, ${user.district}`,
-    bio: typeof bio === 'string' && bio.trim() ? bio.trim() : 'Skilled home tailor',
-    experienceYears: Number(experienceYears) || 0,
-    rating: 5,
-    reviewCount: 0,
-    completedOrdersCount: 0,
-    availability: 'available',
-    maxActiveOrders: 4,
-    currentActiveOrders: 0,
-    servicesOffered: servicesOffered || ['Blouse Stitching', 'Suit & Salwar Stitching'],
-    startingPrice: Number(startingPrice) || 300,
-    estCompletionDays: 3,
-    skills: [],
-    galleryImages: [],
-    isVerified: false,
-    joinedDate: new Date().toISOString().split('T')[0]
+    email: user.email,
+    role: user.role,
+    isActive: user.isActive,
+    isBlocked: user.isBlocked,
+    language: user.language,
+    lastLoginAt: user.lastLoginAt
   };
+}
 
-  sqlite.transaction(() => {
-    db.addTailor(newTailor);
-    db.addNotification({
-      id: `n_${randomUUID()}`,
-      targetRole: 'admin',
-      titleEn: 'New Tailor Application Pending Approval',
-      titleHi: 'नया दर्जी आवेदन सत्यापन के लिए लंबित',
-      messageEn: `${newTailor.name} from ${newTailor.village} applied to join.`,
-      messageHi: `${newTailor.village} से ${newTailor.name} ने आवेदन किया।`,
-      timestamp: new Date().toISOString(),
-      isRead: false,
-      type: 'admin'
+authRouter.post('/request-otp', asyncHandler(async (req, res) => {
+  const input = requestOtpSchema.parse(req.body);
+  const ip = req.ip || 'unknown';
+  const phoneHash = createHash('sha256').update(input.phone).digest('hex');
+  const ipHash = createHash('sha256').update(ip).digest('hex');
+  const since = new Date(Date.now() - 10 * 60_000);
+  const [phoneCount, ipCount] = await Promise.all([
+    OtpRequest.countDocuments({ phone: phoneHash, createdAt: { $gte: since } }),
+    OtpRequest.countDocuments({ ipHash, createdAt: { $gte: since } })
+  ]);
+  if (phoneCount >= 3 || ipCount >= 10) {
+    res.status(429).json({ success: false, message: 'If the number is eligible, a code will be sent.', code: 'RATE_LIMITED' });
+    return;
+  }
+
+  const admin = await User.findOne({ phone: input.phone, role: 'admin' }).lean();
+  if (admin) {
+    res.status(202).json({
+      success: true,
+      message: 'If the number is eligible, a code will be sent.',
+      requestId: '000000000000000000000000',
+      expiresAt: new Date(Date.now() + 5 * 60_000)
     });
-  })();
+    return;
+  }
+  const result = await otpService.issue(input.phone, input.purpose, ip);
+  res.status(202).json({
+    success: true,
+    message: 'If the number is eligible, a code will be sent.',
+    requestId: result.requestId,
+    expiresAt: result.expiresAt,
+    ...(process.env.NODE_ENV !== 'production' ? { devCode: result.devCode } : {})
+  });
+}));
 
-  res.status(201).json({ success: true, message: 'Application submitted for admin approval', data: newTailor });
+authRouter.post('/verify-otp', asyncHandler(async (req, res) => {
+  const input = verifyOtpSchema.parse(req.body);
+  const ipHash = createHash('sha256').update(req.ip || 'unknown').digest('hex');
+  const verifyCount = await OtpRequest.countDocuments({ ipHash, createdAt: { $gte: new Date(Date.now() - 60 * 60_000) } });
+  if (verifyCount > 10) {
+    res.status(429).json({ success: false, message: 'Too many attempts.', code: 'RATE_LIMITED' });
+    return;
+  }
+  if (!await otpService.verify(input.requestId, input.phone, input.code)) {
+    res.status(400).json({ success: false, message: 'The code is invalid or expired.', code: 'INVALID_OTP' });
+    return;
+  }
+
+  let user = await User.findOne({ phone: input.phone });
+  if (!user && (!input.name || input.name.trim().length < 2)) {
+    await OtpRequest.updateOne({ _id: input.requestId }, { $set: { usedAt: null } });
+    res.status(400).json({ success: false, message: 'Name is required.', code: 'NAME_REQUIRED' });
+    return;
+  }
+  if (!user) {
+    user = await User.create({
+      name: input.name!,
+      phone: input.phone,
+      role: input.role,
+      isActive: true,
+      isBlocked: false
+    });
+  } else if (user.isBlocked || !user.isActive) {
+    res.status(403).json({ success: false, message: 'This account is unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+    return;
+  } else if (user.role !== input.role) {
+    res.status(403).json({ success: false, message: 'The code could not be verified.', code: 'ROLE_MISMATCH' });
+    return;
+  }
+
+  if (input.role === 'sakhi' && input.village && input.district && input.state) {
+    await SakhiProfile.findOneAndUpdate(
+      { user: user._id },
+      { $setOnInsert: { user: user._id, village: input.village, district: input.district, state: input.state } },
+      { upsert: true, new: true }
+    );
+  }
+
+  user.lastLoginAt = new Date();
+  await user.save();
+  await writeAudit({ actor: String(user._id), action: 'auth.login', entity: 'User', entityId: String(user._id), ip: req.ip });
+  const session = await issueSession(res, String(user._id), user.role as 'customer' | 'sakhi');
+  res.json({ success: true, accessToken: session.accessToken, data: safeUser(user) });
+}));
+
+authRouter.post('/admin/login', asyncHandler(async (req, res) => {
+  const input = adminLoginSchema.parse(req.body);
+  const identifier = input.identifier.toLowerCase();
+  const user = await User.findOne({
+    role: 'admin',
+    $or: [{ email: identifier }, { phone: identifier }]
+  }).select('+passwordHash +failedLoginAttempts +lockUntil');
+
+  if (!user) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    res.status(401).json({ success: false, message: 'Invalid credentials.', code: 'INVALID_CREDENTIALS' });
+    return;
+  }
+  if (user.lockUntil && user.lockUntil > new Date()) {
+    res.status(429).json({ success: false, message: 'Account temporarily locked.', code: 'ACCOUNT_LOCKED' });
+    return;
+  }
+
+  const valid = await verifyPassword(input.password, user.passwordHash || '');
+  if (!valid) {
+    user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+    if (user.failedLoginAttempts >= 5) {
+      user.lockUntil = new Date(Date.now() + 15 * 60_000);
+      await user.save();
+      res.status(429).json({ success: false, message: 'Account temporarily locked.', code: 'ACCOUNT_LOCKED' });
+      return;
+    }
+    await user.save();
+    res.status(401).json({ success: false, message: 'Invalid credentials.', code: 'INVALID_CREDENTIALS' });
+    return;
+  }
+
+  user.failedLoginAttempts = 0;
+  user.lockUntil = undefined;
+  user.lastLoginAt = new Date();
+  await user.save();
+  await writeAudit({ actor: String(user._id), action: 'auth.admin-login', entity: 'User', entityId: String(user._id), ip: req.ip });
+  const session = await issueSession(res, String(user._id), 'admin');
+  res.json({ success: true, accessToken: session.accessToken, data: safeUser(user) });
+}));
+
+authRouter.post('/refresh', asyncHandler(async (req, res) => {
+  const presented = req.cookies?.refreshToken as string | undefined;
+  if (!presented) {
+    res.status(401).json({ success: false, message: 'Refresh session required.', code: 'REFRESH_REQUIRED' });
+    return;
+  }
+  const presentedHash = hashToken(presented);
+  const record = await RefreshToken.findOne({ tokenHash: presentedHash, revokedAt: null, expiresAt: { $gt: new Date() } }).select('+tokenHash');
+  if (!record) {
+    const reused = await RefreshToken.findOne({ tokenHash: presentedHash }).select('+tokenHash +replacedByHash');
+    if (reused?.revokedAt && reused.replacedByHash && reused.revokedAt.getTime() >= Date.now() - 10_000) {
+      const user = await User.findById(reused.user);
+      if (user && user.isActive && !user.isBlocked) {
+        const replacement = await issueSession(res, String(user._id), user.role as 'customer' | 'sakhi' | 'admin', reused.familyId);
+        res.json({ success: true, accessToken: replacement.accessToken });
+        return;
+      }
+    }
+    if (reused?.familyId) {
+      await RefreshToken.updateMany({ familyId: reused.familyId, revokedAt: null }, { $set: { revokedAt: new Date() } });
+    }
+    res.status(401).json({ success: false, message: 'Refresh session invalid.', code: 'REFRESH_INVALID' });
+    return;
+  }
+
+  record.revokedAt = new Date();
+  await record.save();
+  const user = await User.findById(record.user);
+  if (!user || !user.isActive || user.isBlocked) {
+    res.status(401).json({ success: false, message: 'Refresh session invalid.', code: 'REFRESH_INVALID' });
+    return;
+  }
+
+  const replacement = await issueSession(res, String(user._id), user.role as 'customer' | 'sakhi' | 'admin', record.familyId);
+  await RefreshToken.updateOne({ tokenHash: hashToken(presented) }, { $set: { replacedByHash: hashToken(replacement.refreshToken) } });
+  res.json({ success: true, accessToken: replacement.accessToken });
+}));
+
+authRouter.post('/logout', asyncHandler(async (req, res) => {
+  const presented = req.cookies?.refreshToken as string | undefined;
+  if (presented) await RefreshToken.updateMany({ tokenHash: hashToken(presented), revokedAt: null }, { $set: { revokedAt: new Date() } });
+  res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
+  res.json({ success: true, message: 'Logged out.' });
+}));
+
+authRouter.post('/logout-everywhere', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  await RefreshToken.updateMany({ user: auth.userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await User.updateOne({ _id: auth.userId }, { $inc: { tokenVersion: 1 } });
+  await writeAudit({ actor: auth.userId, action: 'auth.logout-everywhere', entity: 'User', entityId: auth.userId, ip: req.ip });
+  res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
+  res.json({ success: true, message: 'All sessions revoked.' });
+}));
+
+authRouter.post('/logout-all', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  await RefreshToken.updateMany({ user: auth.userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await User.updateOne({ _id: auth.userId }, { $inc: { tokenVersion: 1 } });
+  await writeAudit({ actor: auth.userId, action: 'auth.logout-everywhere', entity: 'User', entityId: auth.userId, ip: req.ip });
+  res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
+  res.json({ success: true, message: 'All sessions revoked.' });
+}));
+
+authRouter.get('/me', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  const user = await User.findById(auth.userId);
+  if (!user || !user.isActive || user.isBlocked) {
+    res.status(403).json({ success: false, message: 'Account unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+    return;
+  }
+  res.json({ success: true, data: safeUser(user) });
+}));
+
+const updateMeHandler = asyncHandler(async (req: Request, res: Response) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  const input = z.object({
+    name: z.string().trim().min(2).max(100).optional(),
+    language: z.enum(['hi', 'mr', 'en']).optional()
+  }).strict().parse(req.body);
+  const user = await User.findById(auth.userId);
+  if (!user || !user.isActive || user.isBlocked) {
+    res.status(403).json({ success: false, message: 'Account unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+    return;
+  }
+  if (input.name !== undefined) user.name = input.name;
+  if (input.language !== undefined) user.language = input.language;
+  await user.save();
+  res.json({ success: true, data: safeUser(user) });
 });
+
+authRouter.patch('/update-me', requireAuth, updateMeHandler);
+authRouter.patch('/me', requireAuth, updateMeHandler);

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
-import { ArrowRight, CheckCircle, MapPin, Scissors, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { ArrowRight, CheckCircle, Scissors, ShieldCheck, Sparkles, Users } from 'lucide-react';
 
 interface HowItWorksPageProps {
   setActiveTab: (tab: string) => void;
@@ -107,33 +107,11 @@ export const HowItWorksPage: React.FC<HowItWorksPageProps> = ({ setActiveTab }) 
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-[32px] border border-[#E8DDE5] bg-[linear-gradient(135deg,#1f1628_0%,#2d1d35_45%,#1a1a1a_100%)] p-6 text-white shadow-[0_24px_70px_rgba(42,27,61,0.12)] sm:p-8">
-        <div className="text-center">
-          <div className="inline-flex items-center gap-2 rounded-full bg-[#F8C74D] px-3 py-1 text-[10px] font-extrabold uppercase tracking-[0.22em] text-stone-900">
-            <MapPin className="h-3.5 w-3.5" />
-            {lang === 'hi' ? 'समान गाँव की प्रक्रिया' : 'Same-village home tailor process'}
-          </div>
-
-          <h2 className="mt-4 text-2xl font-black text-[#F7D565] sm:text-3xl">
-            {lang === 'hi' ? '4 आसान कदम' : 'A simple 4-step flow'}
-          </h2>
-        </div>
-
-        <div className="mt-8 grid gap-4 md:grid-cols-4">
-          {customerSteps.map((step) => (
-            <div key={step.number} className="rounded-[24px] border border-white/10 bg-white/5 p-4 backdrop-blur-sm">
-              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#F871A7] to-[#E91E63] text-lg font-black text-white shadow-lg">
-                {step.number}
-              </div>
-              <h3 className="mt-4 text-base font-extrabold text-white">{step.title}</h3>
-              <p className="mt-2 text-sm leading-6 text-stone-300">{step.text}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
       {activeRoleTab === 'customer' && (
         <section className="space-y-6">
+          <h2 className="text-center text-2xl font-black text-[#2A1B3D]">
+            {lang === 'hi' ? '4 आसान कदम' : 'A simple 4-step flow'}
+          </h2>
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
             {customerSteps.map((step) => (
               <div key={step.number} className="rounded-[28px] border border-stone-200 bg-white p-5 shadow-[0_14px_24px_rgba(42,27,61,0.04)]">
@@ -161,6 +139,9 @@ export const HowItWorksPage: React.FC<HowItWorksPageProps> = ({ setActiveTab }) 
 
       {activeRoleTab === 'tailor' && (
         <section className="space-y-6">
+          <h2 className="text-center text-2xl font-black text-[#2A1B3D]">
+            {lang === 'hi' ? 'दर्जी के लिए आसान प्रक्रिया' : 'Simple process for tailors'}
+          </h2>
           <div className="grid gap-5 md:grid-cols-3">
             {tailorSteps.map((step) => (
               <div key={step.number} className="rounded-[28px] border border-stone-200 bg-white p-5 shadow-[0_14px_24px_rgba(42,27,61,0.04)]">

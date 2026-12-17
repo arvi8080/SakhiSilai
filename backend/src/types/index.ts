@@ -1,4 +1,4 @@
-export type UserRole = 'customer' | 'tailor' | 'admin';
+export type UserRole = 'customer' | 'sakhi' | 'tailor' | 'admin';
 
 export type TailorAvailability = 'available' | 'limited' | 'unavailable';
 

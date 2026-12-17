@@ -257,11 +257,6 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
                 </div>
 
                 <div className="p-4 bg-stone-50 border-t border-stone-100 flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] text-stone-400 uppercase font-bold block">{t('startingFrom')}</span>
-                    <span className="font-extrabold text-lg text-[#D9534F]">₹{tProfile.startingPrice}</span>
-                  </div>
-
                   <button
                     onClick={() => {
                       onSelectTailor(tProfile.id);

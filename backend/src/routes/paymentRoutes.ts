@@ -1,14 +1,14 @@
 import { Router, Request, Response } from 'express';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
-import { db } from '../data/db';
-import { sqlite } from '../data/database';
-import { asyncHandler, AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth';
-import type { PaymentRecord } from '../types';
+import { db } from '../data/db.js';
+import { asyncHandler, AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth.js';
+import type { PaymentRecord } from '../types/index.js';
 
 export const paymentRouter = Router();
 
 function razorpayConfigured() {
-  return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_WEBHOOK_SECRET);
+  return process.env.RAZORPAY_ENABLED === 'true' &&
+    Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_WEBHOOK_SECRET);
 }
 
 function secureEquals(left: string, right: string) {
@@ -50,7 +50,7 @@ paymentRouter.post('/razorpay/orders', requireAuth, requireRole('customer'), asy
   }
 
   const amountPaise = Math.round((paymentMethod === 'partial_advance' ? Math.min(200, order.price) : order.price) * 100);
-  let intent = sqlite.prepare('SELECT * FROM payment_intents WHERE idempotencyKey = ?').get(key) as any;
+  let intent = db.getPaymentIntentByKey(key);
   if (intent && (intent.ownerId !== auth.userId || intent.orderId !== order.id || intent.paymentMethod !== paymentMethod)) {
     return res.status(409).json({ success: false, message: 'Idempotency key conflict' });
   }
@@ -61,17 +61,16 @@ paymentRouter.post('/razorpay/orders', requireAuth, requireRole('customer'), asy
     return res.status(409).json({ success: false, message: 'Payment order is still being initialized; retry shortly' });
   }
 
-  sqlite.transaction(() => {
-    if (intent) {
-      sqlite.prepare('UPDATE payment_intents SET status = ?, amountPaise = ?, createdAt = ? WHERE idempotencyKey = ?')
-        .run('creating', amountPaise, new Date().toISOString(), key);
-    } else {
-      sqlite.prepare(`INSERT INTO payment_intents
-        (idempotencyKey, ownerId, orderId, amountPaise, paymentMethod, status, createdAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(key, auth.userId, order.id, amountPaise, paymentMethod, 'creating', new Date().toISOString());
-    }
-  })();
+  intent = {
+    idempotencyKey: key,
+    ownerId: auth.userId,
+    orderId: order.id,
+    amountPaise,
+    paymentMethod,
+    status: 'creating',
+    createdAt: new Date().toISOString()
+  };
+  db.upsertPaymentIntent(intent);
 
   try {
     const providerResponse = await fetch('https://api.razorpay.com/v1/orders', {
@@ -88,14 +87,13 @@ paymentRouter.post('/razorpay/orders', requireAuth, requireRole('customer'), asy
     const providerOrder = await providerResponse.json() as { id?: string };
     if (!providerResponse.ok || !providerOrder.id) throw new Error('Razorpay could not create a payment order');
 
-    sqlite.prepare('UPDATE payment_intents SET razorpayOrderId = ?, status = ? WHERE idempotencyKey = ?')
-      .run(providerOrder.id, 'created', key);
+    db.upsertPaymentIntent({ ...intent, razorpayOrderId: providerOrder.id, status: 'created' });
     res.status(201).json({
       success: true,
       data: { orderId: providerOrder.id, amount: amountPaise, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID }
     });
   } catch (error) {
-    sqlite.prepare('UPDATE payment_intents SET status = ? WHERE idempotencyKey = ?').run('failed', key);
+    db.upsertPaymentIntent({ ...intent, status: 'failed' });
     process.stderr.write(`${JSON.stringify({ level: 'error', event: 'payment_order_creation_failed', message: error instanceof Error ? error.message : 'unknown' })}\n`);
     return res.status(502).json({ success: false, message: 'Payment provider could not create checkout. Please retry.' });
   }
@@ -110,7 +108,7 @@ paymentRouter.post('/razorpay/verify', requireAuth, requireRole('customer'), asy
     return res.status(400).json({ success: false, message: 'Payment verification fields are required' });
   }
 
-  const intent = sqlite.prepare('SELECT * FROM payment_intents WHERE razorpayOrderId = ?').get(razorpayOrderId) as any;
+  const intent = db.getPaymentIntentByRazorpayOrderId(razorpayOrderId);
   if (!intent || intent.ownerId !== auth.userId) return res.status(404).json({ success: false, message: 'Payment order not found' });
   if (intent.status === 'paid') {
     const payment = db.getPaymentsByOrder(intent.orderId).find(record => record.transactionId === intent.razorpayPaymentId);
@@ -154,14 +152,11 @@ paymentRouter.post('/razorpay/verify', requireAuth, requireRole('customer'), asy
     timestamp: new Date().toISOString()
   };
 
-  sqlite.transaction(() => {
-    const currentIntent = sqlite.prepare('SELECT status FROM payment_intents WHERE idempotencyKey = ?').get(intent.idempotencyKey) as { status: string };
-    if (currentIntent.status === 'paid') return;
+  if (intent.status !== 'paid') {
     db.addPayment(payment);
     db.updateOrderPayment(order.id, paymentStatus, payment.amount);
-    sqlite.prepare('UPDATE payment_intents SET razorpayPaymentId = ?, status = ? WHERE idempotencyKey = ?')
-      .run(razorpayPaymentId, 'paid', intent.idempotencyKey);
-  })();
+    db.upsertPaymentIntent({ ...intent, razorpayPaymentId, status: 'paid' });
+  }
 
   const savedPayment = db.getPaymentsByOrder(order.id).find(record => record.transactionId === razorpayPaymentId) || payment;
   res.json({ success: true, data: { payment: savedPayment, order: db.getOrderById(order.id) } });
@@ -180,7 +175,7 @@ paymentRouter.post('/razorpay/webhook', (req: Request, res: Response) => {
   if (event.event === 'payment.captured') {
     const payment = event.payload?.payment?.entity;
     const intent = payment?.order_id
-      ? sqlite.prepare('SELECT * FROM payment_intents WHERE razorpayOrderId = ?').get(payment.order_id) as any
+      ? db.getPaymentIntentByRazorpayOrderId(payment.order_id)
       : undefined;
     if (intent && payment?.id && payment.status === 'captured' && payment.amount === intent.amountPaise && payment.currency === 'INR') {
       const order = db.getOrderById(intent.orderId);
@@ -197,15 +192,9 @@ paymentRouter.post('/razorpay/webhook', (req: Request, res: Response) => {
           transactionId: payment.id,
           timestamp: new Date().toISOString()
         };
-        sqlite.transaction(() => {
-          const latest = sqlite.prepare('SELECT status FROM payment_intents WHERE idempotencyKey = ?')
-            .get(intent.idempotencyKey) as { status: string } | undefined;
-          if (!latest || latest.status === 'paid') return;
-          db.addPayment(paymentRecord);
-          db.updateOrderPayment(order.id, paymentStatus, paymentRecord.amount);
-          sqlite.prepare('UPDATE payment_intents SET razorpayPaymentId = ?, status = ? WHERE idempotencyKey = ?')
-            .run(payment.id, 'paid', intent.idempotencyKey);
-        })();
+        db.addPayment(paymentRecord);
+        db.updateOrderPayment(order.id, paymentStatus, paymentRecord.amount);
+        db.upsertPaymentIntent({ ...intent, razorpayPaymentId: payment.id, status: 'paid' });
       }
     }
   }

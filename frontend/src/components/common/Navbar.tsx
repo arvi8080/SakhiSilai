@@ -20,8 +20,8 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
 
   return (
     <>
-      <header className="sticky top-3 z-50 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="glass-nav rounded-full px-5 py-3 shadow-lg shadow-pink-900/5 transition-all">
+      <header className="sticky top-0 z-50 mx-auto w-full tape-motif">
+        <div className="glass-nav mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between">
             {/* BRAND LOGO & TAGLINE */}
             <button
@@ -33,16 +33,16 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
               }}
               className="flex items-center gap-3 text-left"
             >
-              <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#E91E63] to-[#FF4081] flex items-center justify-center text-white shadow-md shadow-pink-500/20">
+              <div className="w-11 h-11 rounded-lg bg-[#24324A] flex items-center justify-center text-[#D89B24]">
                 <Scissors className="w-5 h-5 rotate-45" />
               </div>
               <div>
                 <div className="flex items-center gap-1">
-                  <span className="font-extrabold text-xl text-[#2A1B3D] tracking-tight">
-                    Sakhi<span className="text-[#E91E63]">Silai</span>
+                  <span className="font-extrabold text-xl text-[#24324A] tracking-tight">
+                    Sakhi<span className="text-[#9E2F35]">Silai</span>
                   </span>
                 </div>
-                <p className="text-[10px] font-bold text-[#E91E63] tracking-wide italic">
+                <p className="text-xs font-bold text-[#24324A]">
                   Ghar Se Hunar, Apni Kamai.
                 </p>
               </div>
@@ -80,7 +80,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
                 aria-label={isDarkMode ? (lang === 'hi' ? 'लाइट मोड चालू करें' : 'Switch to light mode') : (lang === 'hi' ? 'डार्क मोड चालू करें' : 'Switch to dark mode')}
                 aria-pressed={isDarkMode}
                 title={isDarkMode ? (lang === 'hi' ? 'लाइट मोड' : 'Light mode') : (lang === 'hi' ? 'डार्क मोड' : 'Dark mode')}
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-stone-200 bg-white/70 text-stone-700 transition hover:bg-pink-50 hover:text-[#E91E63]"
+                className="hidden h-11 w-11 items-center justify-center rounded-lg border border-stone-200 bg-white/70 text-stone-700 transition hover:bg-pink-50 hover:text-[#E91E63] sm:flex"
               >
                 {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
@@ -88,9 +88,9 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
               {/* Language Selector */}
               <button
                 onClick={() => setLang(lang === 'hi' ? 'en' : 'hi')}
-                className="bg-[#FFF5F8] hover:bg-[#FFE3EE] text-[#E91E63] px-3.5 py-1.5 rounded-full text-xs font-bold border border-pink-200/70 transition flex items-center gap-1 shadow-sm hover:shadow-md"
+                className="flex max-w-20 items-center gap-1 rounded-lg border border-pink-200/70 bg-[#FFF5F8] px-2 py-1.5 text-xs font-bold text-[#E91E63] shadow-sm transition hover:bg-[#FFE3EE]"
               >
-                <span>{lang === 'hi' ? '🇮🇳 English' : '🌐 हिंदी'}</span>
+                <span className="truncate">{lang === 'hi' ? 'EN' : 'हिं'}</span>
               </button>
 
               {isLoggedIn ? (
@@ -128,7 +128,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
 
                   <button
                     onClick={() => setActiveTab('auth')}
-                    className="px-5 py-2 bg-gradient-to-r from-[#E91E63] to-[#D81B60] hover:from-[#D81B60] hover:to-[#C2185B] text-white font-extrabold text-xs rounded-full shadow-md shadow-pink-500/25 transition active:scale-95 flex items-center gap-1.5"
+                    className="hidden items-center gap-1.5 rounded-lg px-5 py-2 bg-gradient-to-r from-[#E91E63] to-[#D81B60] text-white font-extrabold text-xs shadow-md transition active:scale-95 sm:flex"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>{lang === 'hi' ? 'जुड़ें' : 'Join Now'}</span>

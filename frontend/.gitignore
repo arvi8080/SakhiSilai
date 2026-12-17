@@ -11,8 +11,6 @@ node_modules
 dist
 dist-ssr
 *.local
-firebase.ts
-src/lib/firebase.ts
 
 
 # Editor directories and files

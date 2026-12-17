@@ -44,7 +44,7 @@ const getServiceImage = (categoryId: string, categoryName: string): string => {
   return categoryImages[categoryId] || tailoringPhoto;
 };
 
-const getServiceDescription = (category: ServiceCategory, language: 'en' | 'hi'): string => {
+const getServiceDescription = (category: ServiceCategory, language: 'en' | 'hi' | 'mr'): string => {
   const description = (language === 'hi' ? category.descriptionHi : category.descriptionEn)?.trim();
   if (description) return description;
 
@@ -88,7 +88,7 @@ const getServiceDescription = (category: ServiceCategory, language: 'en' | 'hi')
 
 export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor, onSelectCategory }) => {
   const { categories, tailors, selectedState, selectedDistrict, selectedVillage } = useData();
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const nearbyTailors = filterAndRankTailors(tailors, {
     userState: selectedState,
@@ -167,36 +167,25 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
               </div>
             </div>
 
-            <div className="relative mx-auto w-full max-w-140">
-              <div className="absolute -left-6 top-8 h-24 w-24 rounded-full bg-[#FDD7E7] blur-2xl" />
-              <div className="absolute -right-6 bottom-10 h-24 w-24 rounded-full bg-[#D9F6D9] blur-2xl" />
-
-              <div className="relative overflow-hidden rounded-[28px] border border-white/70 bg-white/40 p-2 shadow-[0_20px_50px_rgba(42,27,61,0.12)] backdrop-blur-sm">
-                <img
-                  src={tailoringPhoto}
-                  alt={lang === 'hi' ? 'सिलाई मशीन पर कपड़ा सिलती हुई दर्जी' : 'Tailor sewing fabric on a sewing machine'}
-                  className="aspect-4/3 w-full rounded-[20px] object-cover object-[50%_25%]"
-                  fetchPriority="high"
-                />
-
-                <div className="absolute bottom-5 left-5 flex items-center gap-3 rounded-2xl border border-white/70 bg-white/85 p-3 shadow-lg backdrop-blur-sm">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#E8F8F2] text-[#1B4D3E]">
-                    <Scissors className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-extrabold text-stone-900">{lang === 'hi' ? 'स्थानीय हुनर' : 'Local craft'}</p>
-                    <p className="text-xs text-stone-500">{lang === 'hi' ? 'सीधे टेलर से' : 'Direct from the tailor'}</p>
-                  </div>
+            <article className="tape-motif stitched-border mx-auto w-full max-w-140 bg-[#FFFDF7] p-5 sm:p-7" aria-label={lang === 'hi' ? 'ऑर्डर पर्ची उदाहरण' : 'Example order slip'}>
+              <div className="flex items-start justify-between gap-4 border-b border-[#24324A] pb-4">
+                <div>
+                  <p className="text-sm font-bold text-[#356B56]">{t('orderSlipSample')}</p>
+                  <h2 className="mt-1 text-2xl font-black text-[#24324A]">SS-1048</h2>
                 </div>
-
-                <div className="absolute right-5 top-5 rounded-2xl border border-emerald-100 bg-white/90 px-3 py-2 shadow-md">
-                  <div className="flex items-center gap-2 text-emerald-700">
-                    <CheckCircle className="h-4 w-4" />
-                    <span className="text-xs font-extrabold">{lang === 'hi' ? 'सत्यापित' : 'Verified'}</span>
-                  </div>
-                </div>
+                <Scissors className="h-7 w-7 text-[#9E2F35]" />
               </div>
-            </div>
+              <dl className="grid grid-cols-2 gap-x-5 gap-y-4 py-5 text-sm">
+                <div><dt className="text-[#356B56]">{t('orderSlipService')}</dt><dd className="font-extrabold">{t('orderSlipBlouse')}</dd></div>
+                <div><dt className="text-[#356B56]">{t('orderSlipDue')}</dt><dd className="font-extrabold">{t('orderSlipDueDate')}</dd></div>
+                <div><dt className="text-[#356B56]">{t('orderSlipChest')}</dt><dd className="font-extrabold">36 {t('orderSlipInches')}</dd></div>
+                <div><dt className="text-[#356B56]">{t('orderSlipWaist')}</dt><dd className="font-extrabold">32 {t('orderSlipInches')}</dd></div>
+              </dl>
+              <div className="flex items-center justify-between border-t border-dashed border-[#24324A] pt-4">
+                <span className="font-bold">{t('orderSlipEarning')}</span>
+                <strong className="text-xl text-[#356B56]">95%</strong>
+              </div>
+            </article>
           </div>
         </div>
       </section>
@@ -239,12 +228,12 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
                   />
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col p-5">
-                  <div className="line-clamp-2 min-h-14 text-lg font-extrabold text-stone-900">{lang === 'hi' ? service.nameHi : service.nameEn}</div>
+                  <div className="line-clamp-2 min-h-14 text-lg font-extrabold text-stone-900">{lang === 'en' ? service.nameEn : service.nameHi}</div>
                   <p className="mt-2 line-clamp-3 min-h-18 text-sm leading-6 text-stone-600">
                     {getServiceDescription(service, lang)}
                   </p>
                   <div className="mt-auto flex items-center gap-2 pt-4 text-sm font-bold text-[#D43A72] transition group-hover:gap-3">
-                    <span>{lang === 'hi' ? 'सेवा देखें' : 'Explore service'}</span>
+                    <span>{lang === 'en' ? 'Explore service' : 'सेवा देखें'}</span>
                     <ArrowRight className="h-4 w-4" />
                   </div>
                 </div>
@@ -322,13 +311,6 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
                   </div>
 
                   <div className="flex items-center justify-between gap-3 border-t border-stone-100 pt-4">
-                    <div>
-                      <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-stone-500">
-                        {lang === 'hi' ? 'शुरुआती कीमत' : 'From'}
-                      </div>
-                      <div className="text-xl font-black text-[#2A1B3D]">₹{tailor.startingPrice}</div>
-                    </div>
-
                     <button
                       type="button"
                       onClick={() => onSelectTailor(tailor.id)}

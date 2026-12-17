@@ -5,6 +5,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { ProfilePhotoControl } from '../../components/common/ProfilePhotoControl';
 import { imageSource } from '../../utils/imageSource';
 import { profileImageFileToDataUrl } from '../../utils/profileImage';
+import { authenticatedFetch, API_BASE_URL } from '../../services/api';
 
 import {
   Scissors,
@@ -31,7 +32,35 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
   const { currentUser } = useAuth();
   const { lang, t } = useLanguage();
 
-  const [activeTabSub, setActiveTabSub] = useState<'requests' | 'active' | 'catalog' | 'earnings'>('requests');
+  const [activeTabSub, setActiveTabSub] = useState<'requests' | 'active' | 'catalog' | 'prices' | 'earnings'>('requests');
+  const [servicePrices, setServicePrices] = useState<any[]>([]);
+  const [pricesLoaded, setPricesLoaded] = useState(false);
+  const [priceMessage, setPriceMessage] = useState('');
+
+  const loadServicePrices = async () => {
+    const response = await authenticatedFetch(`${API_BASE_URL}/sakhis/me/prices`);
+    const body = await response.json();
+    if (response.ok) {
+      setServicePrices(body.data || []);
+      setPricesLoaded(true);
+    } else {
+      setPriceMessage(body.message || 'Could not load prices');
+    }
+  };
+
+  const saveServicePrices = async () => {
+    const response = await authenticatedFetch(`${API_BASE_URL}/sakhis/me/prices`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prices: servicePrices
+          .filter((item: any) => item.price !== null)
+          .map((item: any) => ({ serviceId: item.serviceId, price: Number(item.price), isActive: Boolean(item.isActive), estimatedDays: item.estimatedDays }))
+      })
+    });
+    const body = await response.json();
+    setPriceMessage(response.ok ? 'Prices saved.' : (body.message || 'Could not save prices.'));
+  };
   const [showAddDesignModal, setShowAddDesignModal] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [quoteModalReqId, setQuoteModalReqId] = useState<string | null>(null);
@@ -393,7 +422,52 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
           <TrendingUp className="w-4 h-4 text-emerald-600" />
           <span>Earnings & History</span>
         </button>
+        <button
+          onClick={() => { setActiveTabSub('prices'); if (!pricesLoaded) void loadServicePrices(); }}
+          className={`pb-3 border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
+            activeTabSub === 'prices' ? 'border-[#1B4D3E] text-[#1B4D3E]' : 'border-transparent text-stone-500'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4" />
+          <span>{lang === 'hi' ? 'मेरी दरें' : lang === 'mr' ? 'माझे दर' : 'My prices'}</span>
+        </button>
       </div>
+
+      {activeTabSub === 'prices' && (
+        <section className="space-y-5">
+          <h2 className="text-2xl font-black">{lang === 'hi' ? 'मेरी दरें' : lang === 'mr' ? 'माझे दर' : 'My prices'}</h2>
+          {priceMessage && <p className="text-sm font-bold text-[#1B4D3E]" role="status">{priceMessage}</p>}
+          <div className="grid gap-4 md:grid-cols-2">
+            {servicePrices.map((item, index) => (
+              <article key={item.serviceId} className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
+                <h3 className="font-black">{lang === 'hi' ? item.name?.hi : lang === 'mr' ? item.name?.mr : item.name?.en}</h3>
+                <p className="text-sm text-stone-600">Allowed: ₹{item.priceMin}–₹{item.priceMax}</p>
+                <label className="block text-sm font-bold">Price (₹)
+                  <input
+                    inputMode="numeric"
+                    type="number"
+                    value={item.price ?? ''}
+                    onChange={event => setServicePrices(current => current.map((row, rowIndex) => rowIndex === index ? { ...row, price: event.target.value } : row))}
+                    className="mt-2 min-h-12 w-full rounded-xl border border-stone-300 px-4 text-lg"
+                  />
+                </label>
+                <label className="flex min-h-12 items-center gap-3 text-sm font-bold">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(item.isActive)}
+                    onChange={event => setServicePrices(current => current.map((row, rowIndex) => rowIndex === index ? { ...row, isActive: event.target.checked } : row))}
+                    className="h-5 w-5"
+                  />
+                  Active
+                </label>
+              </article>
+            ))}
+          </div>
+          <button type="button" onClick={() => void saveServicePrices()} className="min-h-12 rounded-xl bg-[#1B4D3E] px-6 font-black text-white">
+            {lang === 'hi' ? 'सेव करें' : 'Save'}
+          </button>
+        </section>
+      )}
 
       {/* TAB 1: NEW REQUESTS & CUSTOM BIDS */}
       {activeTabSub === 'requests' && (

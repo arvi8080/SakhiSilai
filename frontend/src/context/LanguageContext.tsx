@@ -13,7 +13,7 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<Language>(() => {
     const saved = localStorage.getItem('sakhisilai_lang');
-    return (saved === 'hi' || saved === 'en') ? saved : 'en';
+    return (saved === 'hi' || saved === 'mr' || saved === 'en') ? saved : 'hi';
   });
 
   const setLang = (newLang: Language) => {

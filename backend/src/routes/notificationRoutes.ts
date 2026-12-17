@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
-import { db } from '../data/db';
-import { AuthenticatedRequest, requireRole } from '../middleware/auth';
-import type { SystemNotification } from '../types';
+import { db } from '../data/db.js';
+import { AuthenticatedRequest, requireRole } from '../middleware/auth.js';
+import type { SystemNotification } from '../types/index.js';
 
 export const notificationRouter = Router();
 
@@ -33,7 +33,7 @@ notificationRouter.post('/', requireRole('admin'), (req: Request, res: Response)
     targetRole: targetRole || 'all',
     recipientId,
     titleEn: titleEn || 'System Notification',
-    titleHi: titleHi || titleEn || 'अधिसूचना',
+    titleHi: titleHi || titleEn || 'Ã Â¤â€¦Ã Â¤Â§Ã Â¤Â¿Ã Â¤Â¸Ã Â¥â€šÃ Â¤Å¡Ã Â¤Â¨Ã Â¤Â¾',
     messageEn: messageEn || '',
     messageHi: messageHi || messageEn || '',
     timestamp: new Date().toISOString(),

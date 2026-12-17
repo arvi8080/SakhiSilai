@@ -1,20 +1,15 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { User, UserRole } from '../types';
-import { fetchCurrentUserApi, loginUserApi, registerUserApi, forgotPasswordApi, resetPasswordApi, updateUserAvatarApi } from '../services/api';
+import { fetchCurrentUserApi, refreshAuthSessionApi, loginUserApi, registerUserApi, forgotPasswordApi, resetPasswordApi, updateUserAvatarApi, logoutApi, setAccessToken, clearAccessToken, hasAccessToken } from '../services/api';
 
 interface AuthContextType {
   currentUser: User;
   currentRole: UserRole;
   isLoggedIn: boolean;
-  setRole: (role: UserRole) => void;
   loginWithCredentials: (emailOrPhone: string, password?: string) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   registerWithCredentials: (userData: Record<string, string>) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   forgotPassword: (email: string) => Promise<{ success: boolean; message?: string }>;
   resetPassword: (email: string, newPassword: string) => Promise<{ success: boolean; message?: string }>;
-  loginAsCustomer: () => void;
-  loginAsTailor: () => void;
-  loginAsAdmin: () => void;
-  loginAsGuest: () => void;
   logout: () => void;
   updateUserProfile: (updates: Partial<User>) => void;
   updateUserAvatar: (avatar: string) => Promise<void>;
@@ -39,33 +34,6 @@ const NEW_CUSTOMER: User = {
   createdAt: new Date().toISOString().split('T')[0]
 };
 
-const DEFAULT_TAILOR_USER: User = {
-  id: 'u_sunita',
-  name: 'Sunita Devi',
-  phone: '9876543210',
-  email: 'sunita@sakhisilai.com',
-  role: 'tailor',
-  state: 'Uttar Pradesh',
-  district: 'Lucknow',
-  village: 'Mohanlalganj',
-  avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=400&auto=format&fit=crop&q=80',
-  createdAt: '2025-01-15',
-  isVerified: true
-};
-
-const DEFAULT_ADMIN: User = {
-  id: 'admin_1',
-  name: 'Seema Sharma (Sakhi Admin)',
-  phone: '9999900000',
-  email: 'admin@sakhisilai.org',
-  role: 'admin',
-  state: 'Uttar Pradesh',
-  district: 'Lucknow',
-  village: 'Mohanlalganj',
-  avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=400&auto=format&fit=crop&q=80',
-  createdAt: '2024-01-01'
-};
-
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -74,10 +42,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return saved ? JSON.parse(saved) : NEW_CUSTOMER;
   });
 
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem('sakhisilai_access_token'));
-  });
-
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
   const [currentRole, setCurrentRoleState] = useState<UserRole>(currentUser.role || 'customer');
   const [pendingRedirectTab, setPendingRedirectTab] = useState<string | null>(null);
   const [pendingTailorId, setPendingTailorId] = useState<string | null>(null);
@@ -90,7 +55,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const handleExpiredSession = () => {
-      localStorage.removeItem('sakhisilai_access_token');
+      clearAccessToken();
       setIsLoggedIn(false);
     };
     window.addEventListener('sakhisilai-auth-expired', handleExpiredSession);
@@ -98,7 +63,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
+    if (localStorage.getItem('sakhisilai_is_logged_in') !== 'true') return;
+
+    let active = true;
+    refreshAuthSessionApi()
+      .then(async refreshed => {
+        if (!active) return;
+        setAccessToken(refreshed.accessToken);
+        const result = await fetchCurrentUserApi();
+        if (!active) return;
+        setCurrentUser(result.data);
+        setCurrentRoleState(result.data.role);
+        setIsLoggedIn(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        clearAccessToken();
+        localStorage.setItem('sakhisilai_is_logged_in', 'false');
+        setIsLoggedIn(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     if (!isLoggedIn) return;
+    if (!hasAccessToken()) return;
 
     let active = true;
     let refreshing = false;
@@ -108,9 +97,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const result = await fetchCurrentUserApi();
         if (!active) return;
-        localStorage.setItem('sakhisilai_access_token', result.token);
+        setAccessToken(result.token);
         setCurrentUser(result.data);
         setCurrentRoleState(result.data.role);
+        setIsLoggedIn(true);
       } catch (error) {
         if (active) console.error('Could not refresh the current user session:', error);
       } finally {
@@ -133,18 +123,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [isLoggedIn]);
 
-  const setRole = (role: UserRole) => {
-    setCurrentRoleState(role);
-    setIsLoggedIn(true);
-    if (role === 'customer') {
-      setCurrentUser(prev => (prev && prev.name && prev.name !== 'Guest User' ? prev : NEW_CUSTOMER));
-    } else if (role === 'tailor') {
-      setCurrentUser(DEFAULT_TAILOR_USER);
-    } else {
-      setCurrentUser(DEFAULT_ADMIN);
-    }
-  };
-
   const loginWithCredentials = async (emailOrPhone: string, password?: string): Promise<{ success: boolean; role?: UserRole; message?: string }> => {
     const cleanInput = (emailOrPhone || '').trim().toLowerCase();
 
@@ -152,7 +130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await loginUserApi(cleanInput, password);
     if (res && res.success && res.data && res.token) {
       const userRecord: User = res.data;
-      localStorage.setItem('sakhisilai_access_token', res.token);
+      setAccessToken(res.token);
       setIsLoggedIn(true);
       setCurrentUser(userRecord);
       setCurrentRoleState(userRecord.role);
@@ -167,7 +145,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!res?.success || !res.data || !res.token) {
       return { success: false, message: res?.message || 'Registration could not be completed.' };
     }
-    localStorage.setItem('sakhisilai_access_token', res.token);
+    setAccessToken(res.token);
     setCurrentUser(res.data as User);
     setCurrentRoleState(res.data.role as UserRole);
     setIsLoggedIn(true);
@@ -190,30 +168,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: false, message: res?.message || 'Failed to update password.' };
   };
 
-  const loginAsCustomer = () => {
-    setIsLoggedIn(true);
-    setCurrentRoleState('customer');
-  };
-
-  const loginAsTailor = () => {
-    setIsLoggedIn(true);
-    setRole('tailor');
-  };
-
-  const loginAsAdmin = () => {
-    setIsLoggedIn(true);
-    setRole('admin');
-  };
-
-  const loginAsGuest = () => {
-    setIsLoggedIn(false);
-    localStorage.removeItem('sakhisilai_access_token');
-    localStorage.setItem('sakhisilai_is_logged_in', 'false');
-  };
-
   const logout = () => {
+    void logoutApi();
     setIsLoggedIn(false);
-    localStorage.removeItem('sakhisilai_access_token');
+    clearAccessToken();
     localStorage.setItem('sakhisilai_is_logged_in', 'false');
   };
 
@@ -233,15 +191,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentUser,
         currentRole,
         isLoggedIn,
-        setRole,
         loginWithCredentials,
         registerWithCredentials,
         forgotPassword,
         resetPassword,
-        loginAsCustomer,
-        loginAsTailor,
-        loginAsAdmin,
-        loginAsGuest,
         logout,
         updateUserProfile,
         updateUserAvatar,

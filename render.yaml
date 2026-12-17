@@ -1,9 +1,9 @@
 services:
   - type: web
     name: sakhisilai-backend
-    env: node
+    runtime: node
     rootDir: backend
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /health
     envVars:
@@ -11,19 +11,47 @@ services:
         value: 10000
       - key: NODE_ENV
         value: production
-      - key: SQLITE_DB_PATH
-        value: /var/data/sakhisilai.db
+      - key: MONGO_URI
+        sync: false
       - key: ALLOWED_ORIGINS
-        value: https://sakhisilai.vercel.app
+        sync: false
       - key: JWT_SECRET
         sync: false
+      - key: COMMISSION_PERCENT
+        value: "5"
+      - key: LOG_LEVEL
+        value: info
+      - key: SEED_ADMIN_PASSWORD
+        sync: false
+      - key: OTP_PROVIDER
+        sync: false
+      - key: NOTIFICATION_PROVIDER
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM_NUMBER
+        sync: false
+      - key: TWILIO_WHATSAPP_FROM
+        sync: false
+      - key: MSG91_AUTH_KEY
+        sync: false
+      - key: MSG91_TEMPLATE_ID
+        sync: false
+      - key: MSG91_SENDER_ID
+        sync: false
+      - key: RAZORPAY_ENABLED
+        value: "false"
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
-    disk:
-      name: sakhisilai-data
-      mountPath: /var/data
-      sizeGB: 10
+      - key: SENTRY_DSN
+        sync: false
+      - key: TRUST_PROXY
+        sync: false
+      - key: TRUST_PROXY_DIAGNOSTICS
+        value: "false"

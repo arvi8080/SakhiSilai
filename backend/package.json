@@ -3,37 +3,51 @@
   "version": "1.0.0",
   "description": "Backend API Server for SakhiSilai Hyperlocal Women Tailoring Platform",
   "main": "dist/server.js",
+  "type": "module",
   "engines": {
-    "node": "22.x"
+    "node": "24.x"
   },
   "scripts": {
-    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js",
-    "create-admin": "node scripts/create-admin.cjs",
+    "start": "npm run build && node dist/server.js",
+    "seed": "node scripts/seed.cjs",
+    "db:indexes": "node scripts/create-indexes.cjs",
     "backup": "node scripts/backup-database.cjs",
-    "restore": "node scripts/restore-database.cjs",
-    "test:smoke": "npm run build && node scripts/smoke-test.cjs"
+    "db:backup": "npm run backup",
+    "db:restore": "node scripts/restore-database.cjs",
+    "migrate:pricing": "node scripts/migrate-pricing-model.cjs",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand"
   },
   "dependencies": {
-    "better-sqlite3": "^13.0.3",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.19.2",
-    "pg": "^8.23.1",
-    "swagger-jsdoc": "^6.3.0",
-    "swagger-ui-express": "^5.0.1"
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6",
+    "express-slow-down": "^3.1.1",
+    "helmet": "^9.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.13.6",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
+    "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
+    "@types/jest": "^30.0.0",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20.11.24",
-    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
     "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
+    "jest": "^30.5.2",
+    "supertest": "^7.3.2",
+    "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
-    "ts-node-dev": "^2.0.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.3.3"
   }
 }

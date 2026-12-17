@@ -6,18 +6,18 @@ const options: swaggerJsdoc.Options = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: '🧵 SakhiSilai API Documentation',
+      title: 'Ã°Å¸Â§Âµ SakhiSilai API Documentation',
       version: '1.0.0',
       description: `
 **SakhiSilai** - Hyperlocal Women Tailoring Platform for Small-Town India (*Ghar Se Hunar, Apni Kamai*).
 
 ### Features Covered in API:
-- 📍 **Hyperlocal Tailor Discovery Engine** (Village, District, State filtering with distance scoring)
-- 🧵 **Order Creation & Status Lifecycle Tracking** (Requested, Accepted, Cutting, Stitching, Quality Check, Ready, Completed)
-- 📸 **Custom Design Bidding** (Customer photo upload, tailor quote submission & acceptance flow)
-- 🔐 **Role-based Authentication** (Customer, Tailor, Admin)
-- 📊 **Admin Analytics & Tailor Verification System**
-- 💾 **SQLite Persistent Engine (\`sakhisilai.db\`)**
+- Ã°Å¸â€œÂ **Hyperlocal Tailor Discovery Engine** (Village, District, State filtering with distance scoring)
+- Ã°Å¸Â§Âµ **Order Creation & Status Lifecycle Tracking** (Requested, Accepted, Cutting, Stitching, Quality Check, Ready, Completed)
+- Ã°Å¸â€œÂ¸ **Custom Design Bidding** (Customer photo upload, tailor quote submission & acceptance flow)
+- Ã°Å¸â€Â **Role-based Authentication** (Customer, Tailor, Admin)
+- Ã°Å¸â€œÅ  **Admin Analytics & Tailor Verification System**
+- Ã°Å¸ÂÆ’ **MongoDB Persistent Engine**
 `,
       contact: {
         name: 'SakhiSilai Support Team',
@@ -28,7 +28,7 @@ const options: swaggerJsdoc.Options = {
     servers: [
       {
         url: 'http://localhost:5000',
-        description: 'Local Development Server (SQLite DB)'
+        description: 'Local Development Server (MongoDB)'
       },
       {
         url: 'https://sakhisilai.onrender.com',
@@ -132,7 +132,7 @@ const options: swaggerJsdoc.Options = {
           tags: ['System'],
           responses: {
             '200': {
-              description: 'API Server is healthy and SQLite DB is connected',
+              description: 'API Server is healthy and MongoDB is connected',
               content: {
                 'application/json': {
                   schema: {
@@ -140,7 +140,7 @@ const options: swaggerJsdoc.Options = {
                     properties: {
                       status: { type: 'string', example: 'ok' },
                       service: { type: 'string', example: 'SakhiSilai Hyperlocal Women Tailoring Backend API' },
-                      database: { type: 'string', example: 'SQLite Persistent (sakhisilai.db)' },
+                      database: { type: 'string', example: 'MongoDB' },
                       timestamp: { type: 'string', example: '2026-09-07T09:46:27.830Z' }
                     }
                   }
@@ -368,7 +368,7 @@ const options: swaggerJsdoc.Options = {
                   properties: {
                     status: { type: 'string', enum: ['requested', 'accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'completed', 'cancelled'], example: 'stitching' },
                     labelEn: { type: 'string', example: 'Stitching in Progress' },
-                    labelHi: { type: 'string', example: 'सिलाई जारी है' }
+                    labelHi: { type: 'string', example: 'Ã Â¤Â¸Ã Â¤Â¿Ã Â¤Â²Ã Â¤Â¾Ã Â¤Ë† Ã Â¤Å“Ã Â¤Â¾Ã Â¤Â°Ã Â¥â‚¬ Ã Â¤Â¹Ã Â¥Ë†' }
                   }
                 }
               }

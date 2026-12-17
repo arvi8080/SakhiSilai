@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { db } from '../data/db';
+import { db } from '../data/db.js';
 
 export const adminRouter = Router();
 

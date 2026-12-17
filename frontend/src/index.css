@@ -348,3 +348,234 @@ html.dark textarea::placeholder {
 html.dark ::-webkit-scrollbar-track {
   background: #19171B;
 }
+
+/* SakhiSilai workshop theme */
+:root {
+  --workshop-indigo: #24324A;
+  --workshop-marigold: #D89B24;
+  --workshop-chalk: #FFFDF7;
+  --workshop-madder: #9E2F35;
+  --workshop-moss: #356B56;
+  --workshop-line: #D9D3C8;
+}
+
+body {
+  background: var(--workshop-chalk) !important;
+  background-image: none !important;
+  color: var(--workshop-indigo);
+  font-family: "Noto Sans Devanagari", "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: -80px;
+  z-index: 100;
+  border-radius: 8px;
+  background: var(--workshop-indigo);
+  color: white;
+  padding: 12px 16px;
+  font-weight: 800;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+.network-banner {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: var(--workshop-marigold);
+  color: var(--workshop-indigo);
+  text-align: center;
+  padding: 10px 16px;
+  font-weight: 800;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  min-height: 48px;
+}
+
+button,
+a {
+  touch-action: manipulation;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #D89B24 !important;
+  outline-offset: 3px;
+}
+
+main {
+  min-width: 0;
+}
+
+/* Quiet workshop surfaces instead of glass and generic gradients. */
+[class*="bg-[radial-gradient"],
+[class*="bg-[linear-gradient"] {
+  background-image: none !important;
+  background: var(--workshop-chalk) !important;
+}
+
+.glass-nav,
+.soft-card,
+.section-shell,
+.glass-pink {
+  background: var(--workshop-chalk) !important;
+  border: 1px solid var(--workshop-line) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  border-radius: 12px !important;
+}
+
+.primary-btn,
+button[class*="bg-[#E91E63]"],
+button[class*="bg-pink"] {
+  background: var(--workshop-indigo) !important;
+  color: white !important;
+  border: 1px solid var(--workshop-indigo) !important;
+  box-shadow: none !important;
+  border-radius: 10px !important;
+}
+
+button[class*="bg-[#1B4D3E]"],
+button[class*="bg-emerald"],
+button[class*="bg-green"] {
+  background: var(--workshop-moss) !important;
+  color: white !important;
+}
+
+[class*="rounded-[28px]"],
+[class*="rounded-[26px]"],
+[class*="rounded-4xl"] {
+  border-radius: 14px !important;
+}
+
+[class*="rounded-3xl"],
+[class*="rounded-2xl"] {
+  border-radius: 12px !important;
+}
+
+[class~="text-[#2A1B3D]"],
+[class~="text-[#372A45]"],
+[class~="text-stone-900"],
+[class~="text-stone-800"] {
+  color: var(--workshop-indigo) !important;
+}
+
+[class~="text-[#D43A72]"],
+[class~="text-pink-600"],
+[class~="text-pink-700"] {
+  color: var(--workshop-madder) !important;
+}
+
+[class~="text-[#1B4D3E]"],
+[class~="text-emerald-700"],
+[class~="text-green-700"] {
+  color: var(--workshop-moss) !important;
+}
+
+[class~="border-pink-100"],
+[class~="border-pink-200"],
+[class~="border-[#F2D6E1]"],
+[class~="border-stone-200"] {
+  border-color: var(--workshop-line) !important;
+}
+
+[class~="bg-white"],
+[class~="bg-white/95"],
+[class~="bg-white/90"],
+[class~="bg-white/85"] {
+  background: var(--workshop-chalk) !important;
+}
+
+/* Shared semantic UI primitives used across role screens. */
+.workshop-card {
+  border: 1px solid var(--workshop-line);
+  border-radius: 12px;
+  background: var(--workshop-chalk);
+  padding: 16px;
+}
+
+.stitched-border {
+  border: 2px dashed #AEB5BC;
+  border-radius: 12px;
+}
+
+.tape-motif {
+  border-top: 8px solid var(--workshop-marigold);
+  background-image: repeating-linear-gradient(90deg, transparent 0 18px, rgba(36,50,74,.18) 18px 19px);
+  background-size: 19px 8px;
+  background-repeat: repeat-x;
+  background-position: top;
+  padding-top: 14px;
+}
+
+.status-success {
+  color: var(--workshop-moss);
+  font-weight: 800;
+}
+
+.status-error {
+  color: var(--workshop-madder);
+  font-weight: 800;
+}
+
+@media (max-width: 767px) {
+  body {
+    font-size: 17px;
+  }
+
+  main [class~="grid"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  main [class~="grid"] > * {
+    min-width: 0;
+  }
+
+  h1 {
+    width: 100%;
+    max-width: 100%;
+    font-size: clamp(1.65rem, 7.5vw, 2.1rem) !important;
+    line-height: 1.12 !important;
+    overflow-wrap: anywhere;
+  }
+
+  header [class*="px-5"] {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .workshop-card {
+    padding: 14px;
+  }
+
+  table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

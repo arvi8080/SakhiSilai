@@ -1,9 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
-import { db } from '../data/db';
-import { sqlite } from '../data/database';
-import { AuthenticatedRequest, requireRole } from '../middleware/auth';
-import type { CustomDesignRequest, QuoteOffer, Order } from '../types';
+import { db } from '../data/db.js';
+import { AuthenticatedRequest, requireRole } from '../middleware/auth.js';
+import type { CustomDesignRequest, QuoteOffer, Order } from '../types/index.js';
 
 export const customRequestRouter = Router();
 
@@ -52,20 +51,18 @@ customRequestRouter.post('/', requireRole('customer'), (req: Request, res: Respo
     offers: []
   };
 
-  sqlite.transaction(() => {
-    db.addCustomRequest(newReq);
-    db.addNotification({
+  db.addCustomRequest(newReq);
+  db.addNotification({
       id: `n_${randomUUID()}`,
       targetRole: 'tailor',
       titleEn: 'New Custom Photo Request Posted',
-      titleHi: 'नया विशेष डिज़ाइन फोटो अनुरोध',
+      titleHi: 'Ã Â¤Â¨Ã Â¤Â¯Ã Â¤Â¾ Ã Â¤ÂµÃ Â¤Â¿Ã Â¤Â¶Ã Â¥â€¡Ã Â¤Â· Ã Â¤Â¡Ã Â¤Â¿Ã Â¤Å“Ã Â¤Â¼Ã Â¤Â¾Ã Â¤â€¡Ã Â¤Â¨ Ã Â¤Â«Ã Â¥â€¹Ã Â¤Å¸Ã Â¥â€¹ Ã Â¤â€¦Ã Â¤Â¨Ã Â¥ÂÃ Â¤Â°Ã Â¥â€¹Ã Â¤Â§',
       messageEn: `${newReq.customerName} uploaded a dress photo in ${newReq.customerVillage}.`,
-      messageHi: `${newReq.customerVillage} में ${newReq.customerName} ने डिज़ाइन अपलोड किया।`,
+      messageHi: `${newReq.customerVillage} Ã Â¤Â®Ã Â¥â€¡Ã Â¤â€š ${newReq.customerName} Ã Â¤Â¨Ã Â¥â€¡ Ã Â¤Â¡Ã Â¤Â¿Ã Â¤Å“Ã Â¤Â¼Ã Â¤Â¾Ã Â¤â€¡Ã Â¤Â¨ Ã Â¤â€¦Ã Â¤ÂªÃ Â¤Â²Ã Â¥â€¹Ã Â¤Â¡ Ã Â¤â€¢Ã Â¤Â¿Ã Â¤Â¯Ã Â¤Â¾Ã Â¥Â¤`,
       timestamp: new Date().toISOString(),
       isRead: false,
       type: 'quote'
-    });
-  })();
+  });
 
   res.status(201).json({ success: true, message: 'Custom request posted to database', data: newReq });
 });
@@ -100,21 +97,19 @@ customRequestRouter.post('/:id/quotes', requireRole('tailor'), (req: Request, re
     createdAt: new Date().toISOString()
   };
 
-  sqlite.transaction(() => {
-    db.addOfferToCustomRequest(id, newOffer);
-    db.addNotification({
+  db.addOfferToCustomRequest(id, newOffer);
+  db.addNotification({
       id: `n_${randomUUID()}`,
       targetRole: 'customer',
       recipientId: requestObj.customerId,
       titleEn: `New Price Quote from ${tailorProfile.name}`,
-      titleHi: `${tailorProfile.name} से नया सिलाई प्रस्ताव`,
-      messageEn: `Tailor quoted ₹${price} for your custom design.`,
-      messageHi: `दर्जी ने ₹${price} की दर का प्रस्ताव दिया है।`,
+      titleHi: `${tailorProfile.name} Ã Â¤Â¸Ã Â¥â€¡ Ã Â¤Â¨Ã Â¤Â¯Ã Â¤Â¾ Ã Â¤Â¸Ã Â¤Â¿Ã Â¤Â²Ã Â¤Â¾Ã Â¤Ë† Ã Â¤ÂªÃ Â¥ÂÃ Â¤Â°Ã Â¤Â¸Ã Â¥ÂÃ Â¤Â¤Ã Â¤Â¾Ã Â¤Âµ`,
+      messageEn: `Tailor quoted Ã¢â€šÂ¹${price} for your custom design.`,
+      messageHi: `Ã Â¤Â¦Ã Â¤Â°Ã Â¥ÂÃ Â¤Å“Ã Â¥â‚¬ Ã Â¤Â¨Ã Â¥â€¡ Ã¢â€šÂ¹${price} Ã Â¤â€¢Ã Â¥â‚¬ Ã Â¤Â¦Ã Â¤Â° Ã Â¤â€¢Ã Â¤Â¾ Ã Â¤ÂªÃ Â¥ÂÃ Â¤Â°Ã Â¤Â¸Ã Â¥ÂÃ Â¤Â¤Ã Â¤Â¾Ã Â¤Âµ Ã Â¤Â¦Ã Â¤Â¿Ã Â¤Â¯Ã Â¤Â¾ Ã Â¤Â¹Ã Â¥Ë†Ã Â¥Â¤`,
       timestamp: new Date().toISOString(),
       isRead: false,
       type: 'quote'
-    });
-  })();
+  });
 
   res.json({ success: true, message: 'Quote offer submitted', data: newOffer });
 });
@@ -179,15 +174,13 @@ customRequestRouter.post('/:id/accept-quote', requireRole('customer'), (req: Req
     createdAt: now,
     updatedAt: now,
     statusHistory: [
-      { status: 'requested', labelEn: 'Order Requested', labelHi: 'ऑर्डर भेजा गया', timestamp: now }
+      { status: 'requested', labelEn: 'Order Requested', labelHi: 'Ã Â¤â€˜Ã Â¤Â°Ã Â¥ÂÃ Â¤Â¡Ã Â¤Â° Ã Â¤Â­Ã Â¥â€¡Ã Â¤Å“Ã Â¤Â¾ Ã Â¤â€”Ã Â¤Â¯Ã Â¤Â¾', timestamp: now }
     ]
   };
 
-  sqlite.transaction(() => {
-    if (!db.acceptCustomRequestQuote(id, offerId)) throw new Error('Quote has already been accepted');
-    db.addOrder(createdOrder);
-    db.addIdempotencyRecord('accept-quote', idempotencyKey, auth.userId, createdOrder);
-  })();
+  if (!db.acceptCustomRequestQuote(id, offerId)) throw new Error('Quote has already been accepted');
+  db.addOrder(createdOrder);
+  db.addIdempotencyRecord('accept-quote', idempotencyKey, auth.userId, createdOrder);
 
   res.json({
     success: true,

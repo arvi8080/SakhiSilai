@@ -26,6 +26,11 @@ spec:
               value: "5000"
             - name: NODE_ENV
               value: "production"
+            - name: MONGO_URI
+              valueFrom:
+                secretKeyRef:
+                  name: sakhisilai-secrets
+                  key: mongo-uri
           resources:
             requests:
               memory: "128Mi"
@@ -45,10 +50,3 @@ spec:
               port: 5000
             initialDelaySeconds: 5
             periodSeconds: 10
-          volumeMounts:
-            - name: sqlite-storage
-              mountPath: /app/data
-      volumes:
-        - name: sqlite-storage
-          persistentVolumeClaim:
-            claimName: sqlite-data-pvc

@@ -1,6 +1,6 @@
-export type UserRole = 'customer' | 'tailor' | 'admin';
+export type UserRole = 'customer' | 'sakhi' | 'tailor' | 'admin';
 
-export type Language = 'en' | 'hi';
+export type Language = 'en' | 'hi' | 'mr';
 
 export type TailorAvailability = 'available' | 'limited' | 'unavailable';
 

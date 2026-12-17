@@ -1,10 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
-import { db } from '../data/db';
-import { sqlite } from '../data/database';
-import { computeHyperlocalMatches } from '../services/matchingService';
-import { AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth';
-import type { DesignCatalogItem } from '../types';
+import { db } from '../data/db.js';
+import { computeHyperlocalMatches } from '../services/matchingService.js';
+import { AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth.js';
+import type { DesignCatalogItem } from '../types/index.js';
 
 export const tailorRouter = Router();
 
@@ -210,7 +209,7 @@ tailorRouter.post('/:id/designs', requireAuth, requireRole('tailor'), (req: Requ
     isAvailable: true
   };
 
-  sqlite.transaction(() => db.addDesign(newDesign))();
+  db.addDesign(newDesign);
   res.status(201).json({ success: true, message: 'Design added to catalog', data: newDesign });
 });
 
