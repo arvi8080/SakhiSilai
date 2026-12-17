@@ -54,7 +54,7 @@ export const CustomDesignRequestPage: React.FC<CustomDesignRequestPageProps> = (
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-8 animate-fade-in pb-16">
       {/* HEADER BANNER */}
-      <div className="bg-gradient-to-r from-amber-500 via-amber-600 to-[#D9534F] text-white rounded-3xl p-6 sm:p-8 shadow-xl">
+      <div className="bg-linear-to-r from-amber-500 via-amber-600 to-[#D9534F] text-white rounded-3xl p-6 sm:p-8 shadow-xl">
         <div className="flex items-center gap-2 text-amber-100 font-extrabold text-xs uppercase mb-1">
           <Sparkles className="w-4 h-4 text-amber-200" />
           <span>Hyperlocal Custom Bidding System</span>

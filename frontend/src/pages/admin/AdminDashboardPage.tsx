@@ -214,7 +214,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   return (
     <div className="max-w-7xl mx-auto px-2 sm:px-4 pb-20 pt-2 animate-fade-in">
       {/* BRAND & HEADER BANNER */}
-      <div className="bg-gradient-to-r from-stone-900 via-stone-800 to-[#2A1B3D] text-white rounded-3xl p-5 sm:p-7 shadow-2xl border border-stone-700 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
+      <div className="bg-linear-to-r from-stone-900 via-stone-800 to-[#2A1B3D] text-white rounded-3xl p-5 sm:p-7 shadow-2xl border border-stone-700 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="bg-amber-500 text-stone-900 font-extrabold text-[10px] px-3 py-1 rounded-full uppercase tracking-wider">

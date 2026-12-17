@@ -118,7 +118,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     <div className="fixed inset-0 bg-black/70 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
       <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-stone-200 overflow-hidden relative max-h-[92vh] flex flex-col">
         {/* Modal Header */}
-        <div className="bg-gradient-to-r from-[#1B4D3E] via-stone-900 to-[#D9534F] text-white p-5 sm:p-6 flex items-center justify-between">
+        <div className="bg-linear-to-r from-[#1B4D3E] via-stone-900 to-[#D9534F] text-white p-5 sm:p-6 flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
               <span className="bg-amber-400 text-stone-900 font-extrabold text-[10px] px-2.5 py-0.5 rounded-full uppercase">

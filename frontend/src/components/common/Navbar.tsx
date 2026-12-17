@@ -128,7 +128,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
 
                   <button
                     onClick={() => setActiveTab('auth')}
-                    className="hidden items-center gap-1.5 rounded-lg px-5 py-2 bg-gradient-to-r from-[#E91E63] to-[#D81B60] text-white font-extrabold text-xs shadow-md transition active:scale-95 sm:flex"
+                    className="hidden items-center gap-1.5 rounded-lg px-5 py-2 bg-linear-to-r from-[#E91E63] to-[#D81B60] text-white font-extrabold text-xs shadow-md transition active:scale-95 sm:flex"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>{lang === 'hi' ? 'जुड़ें' : 'Join Now'}</span>

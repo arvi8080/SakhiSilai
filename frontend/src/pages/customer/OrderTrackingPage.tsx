@@ -76,7 +76,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
       </button>
 
       {/* HEADER SUMMARY CARD */}
-      <div className="bg-gradient-to-r from-stone-900 via-stone-800 to-[#1B4D3E] text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-stone-800 space-y-4">
+      <div className="bg-linear-to-r from-stone-900 via-stone-800 to-[#1B4D3E] text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-stone-800 space-y-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
@@ -195,7 +195,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
           )}
         </div>
 
-        <div className="bg-gradient-to-r from-stone-50 to-pink-50/50 p-4 rounded-2xl border border-pink-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="bg-linear-to-r from-stone-50 to-pink-50/50 p-4 rounded-2xl border border-pink-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <span className="text-[10px] font-extrabold text-[#E91E63] uppercase tracking-wider block">
               Scheduled Appointment Date & Slot

@@ -73,7 +73,7 @@ export const TailorProfilePage: React.FC<TailorProfilePageProps> = ({ tailorId, 
 
       {/* TAILOR PROFILE HEADER CARD */}
       <div className="bg-white rounded-3xl border border-stone-200 shadow-xl overflow-hidden">
-        <div className="h-44 bg-gradient-to-r from-[#1B4D3E] via-[#133A2E] to-stone-900 relative">
+        <div className="h-44 bg-linear-to-r from-[#1B4D3E] via-[#133A2E] to-stone-900 relative">
           <div className="absolute inset-0 bg-black/20"></div>
           <div className="absolute top-4 right-4">
             {isSameVillage ? (
