@@ -62,7 +62,7 @@ Add these exact names in Vercel. All four must be non-empty or the UI will show 
 | `FIREBASE_CLIENT_EMAIL` | Render and local `backend/.env` | Backend service-account email |
 | `FIREBASE_PRIVATE_KEY` | Render and local `backend/.env` | Backend service-account private key; secret |
 
-Set `VITE_API_URL` in Vercel to the Render backend origin or API base, consistent with the Vite app's existing API configuration. Frontend `VITE_*` settings are included in the public build; only Firebase web-app settings belong there. Firebase Admin credentials must remain backend-only.
+Set Vercel `VITE_API_URL` to `https://sakhisilai.onrender.com/api/v1`. The frontend appends `/api/v1` when given only the backend origin, or uses the supplied API base when it already ends in `/api/v1`. Frontend `VITE_*` settings are included in the public build; only Firebase web-app settings belong there. Firebase Admin credentials must remain backend-only.
 
 ## 5. Environment variables
 

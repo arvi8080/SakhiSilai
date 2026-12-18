@@ -150,7 +150,7 @@ const options: swaggerJsdoc.Options = {
           }
         }
       },
-      '/api/auth/login': {
+      '/api/v1/auth/login': {
         post: {
           summary: 'Log in with email or phone and password',
           tags: ['Auth'],
@@ -160,7 +160,7 @@ const options: swaggerJsdoc.Options = {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['password'],
+                  required: ['emailOrPhone', 'password'],
                   description: 'Provide emailOrPhone, email, or phone as the account identifier.',
                   properties: {
                     emailOrPhone: { type: 'string', example: '9812345678' },
@@ -174,12 +174,12 @@ const options: swaggerJsdoc.Options = {
           },
           responses: {
             '200': { description: 'Login successful; returns an access token and safe user profile' },
-            '400': { description: 'Email or phone and password are required' },
+            '400': { description: 'Email or phone and password are invalid' },
             '401': { description: 'Credentials are invalid' }
           }
         }
       },
-      '/api/auth/register': {
+      '/api/v1/auth/register': {
         post: {
           summary: 'Register a customer account',
           tags: ['Auth'],
@@ -205,7 +205,8 @@ const options: swaggerJsdoc.Options = {
           },
           responses: {
             '201': { description: 'Customer account created; returns an access token and safe user profile' },
-            '400': { description: 'Account details are invalid or already registered' }
+            '400': { description: 'Account details are invalid' },
+            '409': { description: 'Email or phone is already registered' }
           }
         }
       },

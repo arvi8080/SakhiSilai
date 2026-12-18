@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { User, UserRole } from '../types';
+import type { RegistrationInput } from '../services/api';
 import { fetchCurrentUserApi, refreshAuthSessionApi, loginUserApi, registerUserApi, exchangeFirebaseTokenApi, forgotPasswordApi, resetPasswordApi, updateUserAvatarApi, logoutApi, setAccessToken, clearAccessToken, hasAccessToken } from '../services/api';
 
 interface AuthContextType {
@@ -15,7 +16,7 @@ interface AuthContextType {
     district?: string;
     state?: string;
   }) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
-  registerWithCredentials: (userData: Record<string, string>) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
+  registerWithCredentials: (userData: RegistrationInput) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   forgotPassword: (email: string) => Promise<{ success: boolean; message?: string }>;
   resetPassword: (email: string, newPassword: string) => Promise<{ success: boolean; message?: string }>;
   logout: () => void;
@@ -182,7 +183,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const registerWithCredentials = async (userData: Record<string, string>) => {
+  const registerWithCredentials = async (userData: RegistrationInput) => {
     const res = await registerUserApi(userData);
     if (!res?.success || !res.data || !res.token) {
       return { success: false, message: res?.message || 'Registration could not be completed.' };

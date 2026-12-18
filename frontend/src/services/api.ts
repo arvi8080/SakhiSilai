@@ -496,10 +496,10 @@ export async function fetchCurrentUserApi(): Promise<{ success: true; token: str
 export async function loginUserApi(emailOrPhone: string, password?: string) {
   try {
     if (password) {
-      const res = await fetch(`${API_BASE_URL}/auth/admin/login`, {
+      const res = await fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: emailOrPhone, password }),
+        body: JSON.stringify({ emailOrPhone, password }),
         credentials: 'include'
       });
       const result = await res.json();
@@ -508,7 +508,7 @@ export async function loginUserApi(emailOrPhone: string, password?: string) {
     const res = await fetch(`${API_BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ emailOrPhone, password })
+      body: JSON.stringify({ emailOrPhone })
     });
     return await res.json();
   } catch (err) {
@@ -516,14 +516,26 @@ export async function loginUserApi(emailOrPhone: string, password?: string) {
   }
 }
 
-export async function registerUserApi(userData: any) {
+export interface RegistrationInput {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  village: string;
+  district: string;
+  state: string;
+}
+
+export async function registerUserApi(userData: RegistrationInput) {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(userData)
+      body: JSON.stringify(userData),
+      credentials: 'include'
     });
-    return await res.json();
+    const result = await res.json();
+    return res.ok ? { ...result, token: result.accessToken } : result;
   } catch (err) {
     return null;
   }

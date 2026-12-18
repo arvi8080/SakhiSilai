@@ -33,6 +33,19 @@ const adminLoginSchema = z.object({
   identifier: z.string().trim().min(3).max(254),
   password: z.string().min(12).max(128)
 }).strict();
+const passwordLoginSchema = z.object({
+  emailOrPhone: z.string().trim().min(3).max(254),
+  password: z.string().min(12).max(128)
+}).strict();
+const registerSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(254).transform(value => value.toLowerCase()),
+  phone: phoneSchema,
+  password: z.string().min(12).max(128),
+  village: z.string().trim().min(1).max(100),
+  district: z.string().trim().min(1).max(100),
+  state: z.string().trim().min(1).max(100).default('Uttar Pradesh')
+}).strict();
 const firebaseSessionSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   role: z.enum(['customer', 'sakhi']).default('customer'),
@@ -89,6 +102,9 @@ function safeUser(user: any) {
     name: user.name,
     phone: user.phone || '',
     email: user.email,
+    village: user.village || '',
+    district: user.district || '',
+    state: user.state || '',
     role: user.role,
     isActive: user.isActive,
     isBlocked: user.isBlocked,
@@ -96,6 +112,98 @@ function safeUser(user: any) {
     lastLoginAt: user.lastLoginAt
   };
 }
+
+function duplicateAccountResponse(res: Response, field: 'email' | 'phone' | 'account') {
+  const messages = {
+    email: { message: 'An account with this email already exists.', code: 'EMAIL_ALREADY_REGISTERED' },
+    phone: { message: 'This phone number is already linked to an account.', code: 'PHONE_ALREADY_REGISTERED' },
+    account: { message: 'These account details are already in use.', code: 'ACCOUNT_ALREADY_EXISTS' }
+  };
+  res.status(409).json({ success: false, ...messages[field] });
+}
+
+authRouter.post('/register', asyncHandler(async (req, res) => {
+  const input = registerSchema.parse(req.body);
+  const existingUser = await User.findOne({
+    $or: [{ email: input.email }, { phone: input.phone }]
+  });
+  if (existingUser) {
+    duplicateAccountResponse(res, existingUser.email?.toLowerCase() === input.email ? 'email' : 'phone');
+    return;
+  }
+
+  let user;
+  try {
+    user = await User.create({
+      name: input.name,
+      email: input.email,
+      phone: input.phone,
+      phoneVerified: false,
+      passwordHash: await hashPassword(input.password),
+      village: input.village,
+      district: input.district,
+      state: input.state,
+      role: 'customer',
+      isActive: true,
+      isBlocked: false,
+      lastLoginAt: new Date()
+    });
+  } catch (error) {
+    if ((error as { code?: number })?.code !== 11000) throw error;
+    const keyPattern = (error as { keyPattern?: Record<string, unknown> }).keyPattern;
+    duplicateAccountResponse(res, keyPattern?.email ? 'email' : keyPattern?.phone ? 'phone' : 'account');
+    return;
+  }
+
+  await writeAudit({ actor: String(user._id), action: 'auth.register', entity: 'User', entityId: String(user._id), ip: req.ip });
+  const session = await issueSession(res, String(user._id), 'customer');
+  res.status(201).json({ success: true, accessToken: session.accessToken, data: safeUser(user) });
+}));
+
+authRouter.post('/login', asyncHandler(async (req, res) => {
+  const input = passwordLoginSchema.parse(req.body);
+  const identifier = input.emailOrPhone.toLowerCase();
+  const user = await User.findOne({
+    $or: [{ email: identifier }, { phone: identifier }],
+    role: { $in: ['customer', 'sakhi', 'admin'] }
+  }).select('+passwordHash +failedLoginAttempts +lockUntil');
+
+  if (!user || !user.passwordHash) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    res.status(401).json({ success: false, message: 'Invalid email or password.', code: 'INVALID_CREDENTIALS' });
+    return;
+  }
+  if (user.lockUntil && user.lockUntil > new Date()) {
+    res.status(429).json({ success: false, message: 'Account temporarily locked.', code: 'ACCOUNT_LOCKED' });
+    return;
+  }
+
+  if (!await verifyPassword(input.password, user.passwordHash)) {
+    user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+    if (user.failedLoginAttempts >= 5) {
+      user.lockUntil = new Date(Date.now() + 15 * 60_000);
+      await user.save();
+      res.status(429).json({ success: false, message: 'Account temporarily locked.', code: 'ACCOUNT_LOCKED' });
+      return;
+    }
+    await user.save();
+    res.status(401).json({ success: false, message: 'Invalid email or password.', code: 'INVALID_CREDENTIALS' });
+    return;
+  }
+
+  if (!user.isActive || user.isBlocked) {
+    res.status(403).json({ success: false, message: 'This account is unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+    return;
+  }
+
+  user.failedLoginAttempts = 0;
+  user.lockUntil = undefined;
+  user.lastLoginAt = new Date();
+  await user.save();
+  await writeAudit({ actor: String(user._id), action: 'auth.login-password', entity: 'User', entityId: String(user._id), ip: req.ip });
+  const session = await issueSession(res, String(user._id), user.role as 'customer' | 'sakhi' | 'admin');
+  res.json({ success: true, accessToken: session.accessToken, data: safeUser(user) });
+}));
 
 authRouter.post('/firebase/session', rateLimit(10, 15 * 60_000), requireFirebaseToken, asyncHandler(async (req, res) => {
   const input = firebaseSessionSchema.parse(req.body);
