@@ -1,5 +1,7 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
+import { getPathForTab } from '../../routing/routes';
 import { Scissors, Heart, ShieldCheck, MapPin, Phone, ArrowRight, CheckCircle } from 'lucide-react';
 
 interface FooterProps {
@@ -24,9 +26,8 @@ export const Footer: React.FC<FooterProps> = ({ setActiveTab }) => {
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
         <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab && setActiveTab('home')}
+            <Link
+              to={getPathForTab('home')}
               className="flex items-center gap-3 text-left"
             >
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#E91E63] to-[#FF5B8E] text-white shadow-lg shadow-pink-500/20">
@@ -40,7 +41,7 @@ export const Footer: React.FC<FooterProps> = ({ setActiveTab }) => {
                   {lang === 'hi' ? 'गृह सेवा' : 'Home Tailoring'}
                 </div>
               </div>
-            </button>
+            </Link>
 
             <p className="text-sm font-medium italic text-amber-300">
               “{t('tagline')}”
@@ -60,14 +61,24 @@ export const Footer: React.FC<FooterProps> = ({ setActiveTab }) => {
             <ul className="space-y-3 text-sm text-stone-600">
               {quickLinks.map(({ key, label }) => (
                 <li key={key}>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab && setActiveTab(key)}
-                    className="flex items-center gap-2 transition hover:text-[#F48FB1]"
-                  >
-                    <ArrowRight className="h-3.5 w-3.5 text-pink-300" />
-                    <span>{label}</span>
-                  </button>
+                  {key === 'custom_request' ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab && setActiveTab(key)}
+                      className="flex items-center gap-2 transition hover:text-[#F48FB1]"
+                    >
+                      <ArrowRight className="h-3.5 w-3.5 text-pink-300" />
+                      <span>{label}</span>
+                    </button>
+                  ) : (
+                    <Link
+                      to={getPathForTab(key)}
+                      className="flex items-center gap-2 transition hover:text-[#F48FB1]"
+                    >
+                      <ArrowRight className="h-3.5 w-3.5 text-pink-300" />
+                      <span>{label}</span>
+                    </Link>
+                  )}
                 </li>
               ))}
               <li>

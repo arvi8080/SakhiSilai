@@ -1,18 +1,19 @@
 import React, { useState } from 'react';
+import { Link, NavLink } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { LocationSelectorModal } from './LocationSelectorModal';
 import { ProfilePhotoControl } from './ProfilePhotoControl';
+import { getPathForTab } from '../../routing/routes';
 import { Scissors, Menu, X, LogIn, UserPlus, LogOut, LayoutDashboard, Moon, Sun } from 'lucide-react';
 
 interface NavbarProps {
-  activeTab: string;
   setActiveTab: (tab: string) => void;
   isDarkMode: boolean;
   onToggleTheme: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkMode, onToggleTheme }) => {
+export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onToggleTheme }) => {
   const { lang, setLang } = useLanguage();
   const { isLoggedIn, currentUser, currentRole, logout } = useAuth();
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
@@ -24,11 +25,10 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
         <div className="glass-nav mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between">
             {/* BRAND LOGO & TAGLINE */}
-            <button
-              type="button"
+            <Link
+              to={getPathForTab('home')}
               aria-label={lang === 'hi' ? 'सखीसिलाई होमपेज' : 'SakhiSilai home'}
               onClick={() => {
-                setActiveTab('home');
                 setIsMobileMenuOpen(false);
               }}
               className="flex items-center gap-3 text-left"
@@ -46,7 +46,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
                   Ghar Se Hunar, Apni Kamai.
                 </p>
               </div>
-            </button>
+            </Link>
 
             {/* DESKTOP NAVIGATION LINKS */}
             <nav className="hidden md:flex items-center gap-2 text-xs font-extrabold text-[#2A1B3D]">
@@ -58,17 +58,17 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
                 ['about', lang === 'hi' ? 'हमारे बारे में' : 'About Us'],
                 ['contact', lang === 'hi' ? 'संपर्क करें' : 'Contact Us']
               ].map(([tabKey, label]) => (
-                <button
+                <NavLink
                   key={tabKey}
-                  onClick={() => setActiveTab(tabKey)}
-                  className={`rounded-full px-3 py-2 transition-all ${
-                    activeTab === tabKey
+                  to={getPathForTab(tabKey)}
+                  className={({ isActive }) => `rounded-full px-3 py-2 transition-all ${
+                    isActive
                       ? 'bg-[#FFF1F6] text-[#E91E63] shadow-sm ring-1 ring-pink-100'
                       : 'text-[#2A1B3D] hover:bg-[#FFF8FA] hover:text-[#E91E63]'
                   }`}
                 >
                   {label}
-                </button>
+                </NavLink>
               ))}
             </nav>
 
@@ -119,7 +119,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
               ) : (
                 <>
                   <button
-                    onClick={() => setActiveTab('auth')}
+                    onClick={() => setActiveTab('login')}
                     className="hidden sm:flex items-center gap-1.5 text-stone-700 hover:text-[#E91E63] px-3 py-1.5 rounded-full text-xs font-bold transition"
                   >
                     <LogIn className="w-3.5 h-3.5" />
@@ -127,7 +127,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, isDarkM
                   </button>
 
                   <button
-                    onClick={() => setActiveTab('auth')}
+                    onClick={() => setActiveTab('register')}
                     className="hidden items-center gap-1.5 rounded-lg px-5 py-2 bg-linear-to-r from-[#E91E63] to-[#D81B60] text-white font-extrabold text-xs shadow-md transition active:scale-95 sm:flex"
                   >
                     <UserPlus className="w-3.5 h-3.5" />

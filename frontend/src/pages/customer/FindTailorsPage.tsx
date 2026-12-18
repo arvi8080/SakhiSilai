@@ -6,13 +6,11 @@ import { imageSource } from '../../utils/imageSource';
 import { MapPin, Search, Star, CheckCircle, ArrowRight } from 'lucide-react';
 
 interface FindTailorsPageProps {
-  setActiveTab: (tab: string) => void;
   onSelectTailor: (tailorId: string) => void;
   selectedCategoryFilter?: string;
 }
 
 export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
-  setActiveTab,
   onSelectTailor,
   selectedCategoryFilter
 }) => {
@@ -258,10 +256,7 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
 
                 <div className="p-4 bg-stone-50 border-t border-stone-100 flex items-center justify-between">
                   <button
-                    onClick={() => {
-                      onSelectTailor(tProfile.id);
-                      setActiveTab('tailor_profile');
-                    }}
+                    onClick={() => onSelectTailor(tProfile.id)}
                     className="px-4 py-2.5 bg-[#D9534F] hover:bg-[#C93B37] text-white text-xs font-bold rounded-xl shadow-md transition flex items-center gap-1"
                   >
                     <span>View Profile & Book</span>

@@ -6,6 +6,7 @@ interface AuthContextType {
   currentUser: User;
   currentRole: UserRole;
   isLoggedIn: boolean;
+  isAuthReady: boolean;
   loginWithCredentials: (emailOrPhone: string, password?: string) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   loginWithFirebaseToken: (idToken: string, profile: {
     name?: string;
@@ -53,7 +54,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return saved ? normalizeApiUser(JSON.parse(saved) as User) : NEW_CUSTOMER;
   });
 
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(
+    () => localStorage.getItem('sakhisilai_is_logged_in') === 'true'
+  );
+  const [isAuthReady, setIsAuthReady] = useState(
+    () => localStorage.getItem('sakhisilai_is_logged_in') !== 'true'
+  );
   const [currentRole, setCurrentRoleState] = useState<UserRole>(currentUser.role || 'customer');
   const [pendingRedirectTab, setPendingRedirectTab] = useState<string | null>(null);
   const [pendingTailorId, setPendingTailorId] = useState<string | null>(null);
@@ -93,6 +99,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         clearAccessToken();
         localStorage.setItem('sakhisilai_is_logged_in', 'false');
         setIsLoggedIn(false);
+      })
+      .finally(() => {
+        if (active) setIsAuthReady(true);
       });
     return () => { active = false; };
   }, []);
@@ -134,7 +143,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.clearInterval(refreshInterval);
     };
-  }, [isLoggedIn]);
+  }, [isLoggedIn, isAuthReady]);
 
   const loginWithCredentials = async (emailOrPhone: string, password?: string): Promise<{ success: boolean; role?: UserRole; message?: string }> => {
     const cleanInput = (emailOrPhone || '').trim().toLowerCase();
@@ -225,6 +234,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentUser,
         currentRole,
         isLoggedIn,
+        isAuthReady,
         loginWithCredentials,
         loginWithFirebaseToken,
         registerWithCredentials,

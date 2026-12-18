@@ -4,12 +4,11 @@ import { useLanguage } from '../../context/LanguageContext';
 import { ArrowRight, Clock3, Scissors } from 'lucide-react';
 
 interface ServicesPageProps {
-  setActiveTab: (tab: string) => void;
   onSelectCategory: (catId: string) => void;
   onBookDesign: (tailorId: string, designId?: string) => void;
 }
 
-export const ServicesPage: React.FC<ServicesPageProps> = ({ setActiveTab, onSelectCategory, onBookDesign: _onBookDesign }) => {
+export const ServicesPage: React.FC<ServicesPageProps> = ({ onSelectCategory, onBookDesign: _onBookDesign }) => {
   const { categories } = useData();
   const { lang } = useLanguage();
 
@@ -41,7 +40,7 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({ setActiveTab, onSele
             </div>
             <button
               type="button"
-              onClick={() => { onSelectCategory(category.id); setActiveTab('find_tailors'); }}
+              onClick={() => onSelectCategory(category.id)}
               className="min-h-11 w-full rounded-xl bg-[#1B4D3E] px-4 text-sm font-extrabold text-white inline-flex items-center justify-center gap-2"
             >
               {lang === 'hi' ? 'पास की सखी खोजें' : lang === 'mr' ? 'जवळची सखी शोधा' : 'Find Sakhis near you'}

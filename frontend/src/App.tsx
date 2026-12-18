@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { Navbar } from './components/common/Navbar';
 import { Footer } from './components/common/Footer';
+import { getPathForTab, getTabForPath } from './routing/routes';
 
 // Pages
 import { HomeLanding as Home } from './pages/public/HomeLanding';
@@ -22,19 +24,59 @@ import { CustomerDashboardPage } from './pages/customer/CustomerDashboardPage';
 import { TailorDashboardPage } from './pages/tailor/TailorDashboardPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 
-const PROTECTED_TABS = ['create_order', 'custom_request', 'order_tracking', 'dashboard', 'admin_dashboard'];
+const PROTECTED_TABS = [
+  'create_order',
+  'custom_request',
+  'order_tracking',
+  'dashboard',
+  'customer_dashboard',
+  'tailor_dashboard',
+  'admin_dashboard'
+];
+const AUTH_TABS = ['login', 'register', 'forgot_password', 'reset_password'];
+
+const decodePathSegment = (segment: string) => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+};
 
 const AppContent: React.FC = () => {
-  const { currentRole, isLoggedIn, setPendingRedirectTab, setPendingTailorId, setRedirectNotice } = useAuth();
+  const {
+    currentRole,
+    isLoggedIn,
+    isAuthReady,
+    pendingTailorId,
+    setPendingRedirectTab,
+    setPendingTailorId,
+    setRedirectNotice
+  } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<string>('home');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const activeTab = getTabForPath(location.pathname);
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   const previousRole = useRef(currentRole);
   const [isDarkMode, setIsDarkMode] = useState(() => localStorage.getItem('sakhisilai-theme') === 'dark');
   const [selectedTailorId, setSelectedTailorId] = useState<string>('');
   const [selectedDesignId, setSelectedDesignId] = useState<string | undefined>(undefined);
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
-  const [categoryFilter, setCategoryFilter] = useState<string | undefined>(undefined);
+  const searchParams = new URLSearchParams(location.search);
+  const pathSegments = location.pathname.split('/').filter(Boolean);
+  const routeTailorId = activeTab === 'tailor_profile' ? decodePathSegment(pathSegments[1] || '') : '';
+  const routeOrderId = activeTab === 'order_tracking' && pathSegments[1]
+    ? decodePathSegment(pathSegments[1])
+    : '';
+  const selectedTailorIdForRoute = routeTailorId
+    || (activeTab === 'create_order' ? searchParams.get('tailorId') || '' : '')
+    || (activeTab === 'tailor_profile' || activeTab === 'create_order' ? pendingTailorId || selectedTailorId : selectedTailorId);
+  const selectedDesignIdForRoute = activeTab === 'create_order'
+    ? searchParams.get('designId') || selectedDesignId
+    : selectedDesignId;
+  const selectedOrderIdForRoute = routeOrderId || searchParams.get('orderId') || selectedOrderId;
+  const categoryFilterForRoute = searchParams.get('category') || undefined;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
@@ -53,26 +95,56 @@ const AppContent: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (previousRole.current === 'customer' && currentRole === 'tailor') {
-      setActiveTab('tailor_dashboard');
+    if (
+      previousRole.current === 'customer'
+      && currentRole === 'tailor'
+      && !AUTH_TABS.includes(activeTab)
+      && location.pathname !== getPathForTab('tailor_dashboard')
+    ) {
+      navigate(getPathForTab('tailor_dashboard'));
     }
     previousRole.current = currentRole;
-  }, [currentRole]);
+  }, [activeTab, currentRole, location.pathname, navigate]);
 
-  const handleNavigate = (tab: string, extraData?: { tailorId?: string; designId?: string; orderId?: string }) => {
+  useEffect(() => {
+    if (!isAuthReady || isLoggedIn || !PROTECTED_TABS.includes(activeTab)) return;
+
+    setPendingRedirectTab(activeTab);
+    if (selectedTailorIdForRoute) {
+      setPendingTailorId(selectedTailorIdForRoute);
+      setSelectedTailorId(selectedTailorIdForRoute);
+    }
+    if (selectedDesignIdForRoute) setSelectedDesignId(selectedDesignIdForRoute);
+    if (selectedOrderIdForRoute) setSelectedOrderId(selectedOrderIdForRoute);
+    setRedirectNotice("🔐 आगे बढ़ने के लिए कृपया पहले लॉगिन या पंजीकरण करें (Please login or register to continue)");
+    navigate('/register', { replace: true });
+  }, [
+    activeTab,
+    isAuthReady,
+    isLoggedIn,
+    navigate,
+    selectedDesignIdForRoute,
+    selectedOrderIdForRoute,
+    selectedTailorIdForRoute,
+    setPendingRedirectTab,
+    setPendingTailorId,
+    setRedirectNotice
+  ]);
+
+  const handleNavigate = (tab: string, extraData?: { tailorId?: string; designId?: string; orderId?: string; categoryId?: string }) => {
     // Unified Join / Become a Tailor routing logic
     if (tab === 'become_tailor' || tab === 'join_tailor') {
       if (!isLoggedIn) {
         setPendingRedirectTab('dashboard');
         setRedirectNotice("🔐 दर्जी बनने / जुड़ने (Join as a Tailor) के लिए कृपया पहले लॉगिन या खाता बनाएं (Please login or register to become a tailor partner)");
-        setActiveTab('auth');
+        navigate(getPathForTab('register'));
         return;
       }
       if (currentRole === 'tailor') {
-        setActiveTab('tailor_dashboard');
+        navigate(getPathForTab('tailor_dashboard'));
         return;
       }
-      setActiveTab('dashboard');
+      navigate(getPathForTab('dashboard'));
       return;
     }
 
@@ -100,7 +172,7 @@ const AppContent: React.FC = () => {
         noticeMsg = "🔐 डैशबोर्ड या प्रोफ़ाइल देखने के लिए कृपया लॉगिन करें (Please login to access dashboard)";
       }
       setRedirectNotice(noticeMsg);
-      setActiveTab('auth');
+      navigate(getPathForTab('register'));
       return;
     }
 
@@ -109,12 +181,22 @@ const AppContent: React.FC = () => {
     if (extraData?.designId !== undefined) setSelectedDesignId(extraData.designId);
     if (extraData?.orderId) setSelectedOrderId(extraData.orderId);
 
-    setActiveTab(tab);
+    navigate(getPathForTab(tab, {
+      ...extraData,
+      tailorId: extraData?.tailorId
+        || (tab === 'tailor_profile' || tab === 'create_order'
+          ? selectedTailorIdForRoute || pendingTailorId || undefined
+          : undefined),
+      designId: extraData?.designId
+        || (tab === 'create_order' ? selectedDesignIdForRoute : undefined),
+      orderId: extraData?.orderId
+        || (tab === 'order_tracking' ? selectedOrderIdForRoute || undefined : undefined)
+    }));
   };
 
   const handleSelectTailor = (tailorId: string) => {
     setSelectedTailorId(tailorId);
-    setActiveTab('tailor_profile');
+    handleNavigate('tailor_profile', { tailorId });
   };
 
   const handleBookDesign = (tailorId: string, designId?: string) => {
@@ -132,9 +214,11 @@ const AppContent: React.FC = () => {
   };
 
   const handleSelectCategory = (catId: string) => {
-    setCategoryFilter(catId);
-    setActiveTab('find_tailors');
+    handleNavigate('find_tailors', { categoryId: catId });
   };
+
+  const protectedRouteNeedsAuth = PROTECTED_TABS.includes(activeTab) && (!isAuthReady || !isLoggedIn);
+  const authMode = activeTab as 'login' | 'register' | 'forgot_password' | 'reset_password';
 
   return (
     <div className="min-h-screen bg-[#FFFDF7] text-[#24324A] flex flex-col justify-between selection:bg-[#D89B24] selection:text-[#24324A]">
@@ -147,13 +231,17 @@ const AppContent: React.FC = () => {
       <div>
         {/* Navigation Bar */}
         <Navbar
-          activeTab={activeTab}
           setActiveTab={handleNavigate}
           isDarkMode={isDarkMode}
           onToggleTheme={() => setIsDarkMode(current => !current)}
         />
         {/* Main Content Area */}
         <main id="main-content" className="pt-4 md:pt-6" tabIndex={-1}>
+          {protectedRouteNeedsAuth ? (
+            <div role="status" className="mx-auto my-12 max-w-md rounded-2xl bg-white p-6 text-center text-sm font-bold text-stone-600 shadow">
+              Checking your session…
+            </div>
+          ) : <>
           {activeTab === 'home' && (
             <Home
               setActiveTab={handleNavigate}
@@ -164,7 +252,6 @@ const AppContent: React.FC = () => {
 
           {activeTab === 'services' && (
             <ServicesPage
-              setActiveTab={handleNavigate}
               onSelectCategory={handleSelectCategory}
               onBookDesign={handleBookDesign}
             />
@@ -187,24 +274,24 @@ const AppContent: React.FC = () => {
           {activeTab === 'terms' && <TermsPage />}
           {activeTab === 'refund_policy' && <RefundPolicyPage />}
 
-          {activeTab === 'auth' && (
+          {AUTH_TABS.includes(activeTab) && (
             <AuthPages
               setActiveTab={handleNavigate}
-              initialMode="register"
+              initialMode={authMode}
             />
           )}
 
           {activeTab === 'find_tailors' && (
             <FindTailorsPage
-              setActiveTab={handleNavigate}
+              key={categoryFilterForRoute ?? 'all'}
               onSelectTailor={handleSelectTailor}
-              selectedCategoryFilter={categoryFilter}
+              selectedCategoryFilter={categoryFilterForRoute}
             />
           )}
 
           {activeTab === 'tailor_profile' && (
             <TailorProfilePage
-              tailorId={selectedTailorId}
+              tailorId={selectedTailorIdForRoute}
               setActiveTab={handleNavigate}
               onBookDesign={handleBookDesign}
             />
@@ -212,8 +299,8 @@ const AppContent: React.FC = () => {
 
           {activeTab === 'create_order' && (
             <CreateOrderPage
-              tailorId={selectedTailorId}
-              preSelectedDesignId={selectedDesignId}
+              tailorId={selectedTailorIdForRoute}
+              preSelectedDesignId={selectedDesignIdForRoute}
               setActiveTab={handleNavigate}
               onOrderCreated={handleOrderCreated}
             />
@@ -221,7 +308,7 @@ const AppContent: React.FC = () => {
 
           {activeTab === 'order_tracking' && (
             <OrderTrackingPage
-              orderId={selectedOrderId}
+              orderId={selectedOrderIdForRoute}
               setActiveTab={handleNavigate}
             />
           )}
@@ -279,6 +366,19 @@ const AppContent: React.FC = () => {
               <AccessDeniedBanner targetRole="Customer" currentRole={currentRole} setActiveTab={handleNavigate} />
             )
           )}
+          {activeTab === 'not_found' && (
+            <div className="mx-auto my-16 max-w-xl space-y-4 text-center">
+              <h1 className="text-3xl font-black text-stone-900">Page not found</h1>
+              <button
+                type="button"
+                onClick={() => handleNavigate('home')}
+                className="rounded-xl bg-[#1B4D3E] px-5 py-3 font-bold text-white"
+              >
+                Return home
+              </button>
+            </div>
+          )}
+          </>}
         </main>
       </div>
 
@@ -315,12 +415,14 @@ const AccessDeniedBanner: React.FC<{ targetRole: string; currentRole: string; se
 
 export default function App() {
   return (
-    <LanguageProvider>
-      <AuthProvider>
-        <DataProvider>
-          <AppContent />
-        </DataProvider>
-      </AuthProvider>
-    </LanguageProvider>
+    <BrowserRouter>
+      <LanguageProvider>
+        <AuthProvider>
+          <DataProvider>
+            <AppContent />
+          </DataProvider>
+        </AuthProvider>
+      </LanguageProvider>
+    </BrowserRouter>
   );
 }

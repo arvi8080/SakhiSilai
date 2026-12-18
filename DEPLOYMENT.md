@@ -35,7 +35,7 @@ The Dockerfile is at [backend/Dockerfile](/C:/SakhiSilai/backend/Dockerfile). It
    - This placeholder must not be used in a deployed staging environment.
    - The `/api` rewrite and SPA fallback are intentionally kept in the file.
 4. Set `ALLOWED_ORIGINS` on Render to the exact Vercel staging origin, including scheme and no trailing slash.
-5. Add the four `VITE_FIREBASE_*` settings in Vercel and add the Vercel production/preview domains to Firebase Authentication's authorized domains.
+5. In **Vercel → Project → Settings → Environment Variables**, add the four Firebase web-app variables listed below to every environment where the frontend is deployed (Production and Preview, as applicable). Get their values from **Firebase Console → Project settings → General → Your apps → Web app config**. Because Vite embeds `VITE_*` values at build time, redeploy the frontend after adding or changing them. Add the Vercel production/preview domains to Firebase Authentication's authorized domains.
 
 ## 4. Firebase phone authentication
 
@@ -47,6 +47,8 @@ The Dockerfile is at [backend/Dockerfile](/C:/SakhiSilai/backend/Dockerfile). It
 6. For Render's `FIREBASE_PRIVATE_KEY`, paste the service-account PEM key; if entering it as one line, keep newlines escaped as `\n`. The backend converts these escaped newlines before initializing Firebase Admin.
 
 ### Firebase environment variables
+
+Add these exact names in Vercel. All four must be non-empty or the UI will show “Phone OTP is unavailable until Firebase web settings are configured.” These are client web-app settings; never put the Firebase Admin service-account private key in Vercel.
 
 | Variable | Where | Value |
 |---|---|---|

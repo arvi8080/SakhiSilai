@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { getPathForTab } from '../../routing/routes';
 import {
   Scissors,
   CheckCircle,
@@ -18,7 +20,7 @@ import { PhoneOtpForm } from '../../components/auth/PhoneOtpForm';
 
 interface AuthPagesProps {
   setActiveTab: (tab: string) => void;
-  initialMode?: 'login' | 'register';
+  initialMode?: 'login' | 'register' | 'forgot_password' | 'reset_password';
 }
 
 export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode = 'login' }) => {
@@ -52,10 +54,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
     }
   };
 
-  // Mode: 'login' | 'register' | 'forgot_password' | 'reset_password'
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot_password' | 'reset_password'>(
-    initialMode === 'register' ? 'register' : 'login'
-  );
+  const authMode = initialMode;
 
   // Form Fields (Email Only - Mobile Option Removed)
   const [email, setEmail] = useState('');
@@ -165,7 +164,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
         setNewPassword('');
         setConfirmPassword('');
         setTimeout(() => {
-          setAuthMode('login');
+          setActiveTab('login');
         }, 1500);
       } else {
         setLoginError(result.message || (lang === 'hi' ? 'पासवर्ड अपडेट करने में विफलता।' : 'Failed to update password.'));
@@ -210,8 +209,9 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
       {/* TOP TOGGLE: LOGIN vs CREATE ACCOUNT */}
       {(authMode === 'login' || authMode === 'register') && (
         <div className="flex bg-stone-100 p-1.5 rounded-full border border-stone-200 shadow-inner">
-          <button
-            onClick={() => { setAuthMode('login'); setLoginError(null); }}
+          <Link
+            to={getPathForTab('login')}
+            onClick={() => setLoginError(null)}
             className={`flex-1 py-3 rounded-full font-black text-xs transition flex items-center justify-center gap-2 ${
               authMode === 'login'
                 ? 'bg-white text-[#2A1B3D] shadow-md border border-stone-200'
@@ -220,10 +220,11 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           >
             <LogIn className="w-4 h-4 text-[#E91E63]" />
             <span>{lang === 'hi' ? 'लॉगिन' : 'Login'}</span>
-          </button>
+          </Link>
 
-          <button
-            onClick={() => { setAuthMode('register'); setLoginError(null); }}
+          <Link
+            to={getPathForTab('register')}
+            onClick={() => setLoginError(null)}
             className={`flex-1 py-3 rounded-full font-black text-xs transition flex items-center justify-center gap-2 ${
               authMode === 'register'
                 ? 'bg-[#E91E63] text-white shadow-lg shadow-pink-500/25'
@@ -232,7 +233,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           >
             <UserPlus className="w-4 h-4" />
             <span>{lang === 'hi' ? 'खाता बनाएं' : 'Create Account'}</span>
-          </button>
+          </Link>
         </div>
       )}
 
@@ -289,13 +290,13 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
                 <label htmlFor="loginPassword" className="block text-stone-700">
                   {lang === 'hi' ? 'पासवर्ड (Password)' : 'Password'}
                 </label>
-                <button
-                  type="button"
-                  onClick={() => { setAuthMode('forgot_password'); setLoginError(null); }}
+                <Link
+                  to={getPathForTab('forgot_password')}
+                  onClick={() => setLoginError(null)}
                   className="text-[11px] text-[#E91E63] hover:underline font-extrabold"
                 >
                   {lang === 'hi' ? 'पासवर्ड भूल गए? (Forgot Password?)' : 'Forgot Password?'}
-                </button>
+                </Link>
               </div>
 
               <div className="relative">
@@ -339,13 +340,12 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           <div className="text-center pt-2 border-t border-stone-100">
             <p className="text-xs text-stone-500 font-medium">
               {lang === 'hi' ? 'खाता नहीं है?' : "Don't have an account?"}{' '}
-              <button
-                type="button"
-                onClick={() => setAuthMode('register')}
+              <Link
+                to={getPathForTab('register')}
                 className="text-[#E91E63] font-black underline hover:text-[#D81B60]"
               >
                 {lang === 'hi' ? 'पंजीकरण करें (Register)' : 'Register'}
-              </button>
+              </Link>
             </p>
           </div>
         </div>
@@ -515,13 +515,12 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           <div className="text-center pt-2 border-t border-stone-100">
             <p className="text-xs text-stone-500 font-medium">
               {lang === 'hi' ? 'पहले से खाता है?' : 'Already have an account?'}{' '}
-              <button
-                type="button"
-                onClick={() => setAuthMode('login')}
+              <Link
+                to={getPathForTab('login')}
                 className="text-[#E91E63] font-black underline hover:text-[#D81B60]"
               >
                 {lang === 'hi' ? 'लॉगिन करें (Login)' : 'Login'}
-              </button>
+              </Link>
             </p>
           </div>
         </div>
@@ -557,13 +556,13 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
               <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 text-xs font-bold text-emerald-900 text-center leading-relaxed">
                 {forgotNotice}
               </div>
-              <button
-                onClick={() => setAuthMode('reset_password')}
+              <Link
+                to={getPathForTab('reset_password')}
                 className="w-full py-4 bg-[#1B4D3E] hover:bg-[#133A2E] text-white font-black rounded-2xl shadow-lg transition active:scale-95 text-xs flex items-center justify-center gap-2"
               >
                 <RefreshCw className="w-4 h-4 text-amber-300" />
                 <span>{lang === 'hi' ? 'नया पासवर्ड सेट करें (Reset Password)' : 'Proceed to Set New Password'}</span>
-              </button>
+              </Link>
             </div>
           ) : (
             <form onSubmit={handleForgotPassword} className="space-y-4 text-xs font-bold">
@@ -598,14 +597,14 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           )}
 
           <div className="text-center pt-2 border-t border-stone-100">
-            <button
-              type="button"
-              onClick={() => { setAuthMode('login'); setLoginError(null); }}
+            <Link
+              to={getPathForTab('login')}
+              onClick={() => setLoginError(null)}
               className="inline-flex items-center gap-1 text-xs text-stone-600 font-bold hover:text-[#E91E63]"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{lang === 'hi' ? 'लॉगिन पर वापस जाएं' : 'Back to Login'}</span>
-            </button>
+            </Link>
           </div>
         </div>
       )}
@@ -683,14 +682,14 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           </form>
 
           <div className="text-center pt-2 border-t border-stone-100">
-            <button
-              type="button"
-              onClick={() => { setAuthMode('login'); setLoginError(null); }}
+            <Link
+              to={getPathForTab('login')}
+              onClick={() => setLoginError(null)}
               className="inline-flex items-center gap-1 text-xs text-stone-600 font-bold hover:text-[#E91E63]"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{lang === 'hi' ? 'लॉगिन पर वापस जाएं' : 'Back to Login'}</span>
-            </button>
+            </Link>
           </div>
         </div>
       )}
