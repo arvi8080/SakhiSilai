@@ -24,6 +24,33 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { noSqlSanitizer, xssSanitizer } from './middleware/security.js';
 import { mongoHealthCheck } from './data/mongo.js';
 
+function parseAllowedOrigins(value: string): Set<string> {
+  const origins = value.split(',').map(origin => origin.trim()).filter(Boolean);
+  if (origins.length === 0) throw new Error('ALLOWED_ORIGINS must contain at least one origin');
+
+  for (const origin of origins) {
+    if (origin.includes('*')) {
+      throw new Error(`ALLOWED_ORIGINS entries must be exact HTTP(S) origins without paths or wildcards: ${origin}`);
+    }
+
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(origin);
+    } catch {
+      throw new Error(`ALLOWED_ORIGINS contains an invalid origin: ${origin}`);
+    }
+
+    if (
+      (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:')
+      || parsedOrigin.origin !== origin
+    ) {
+      throw new Error(`ALLOWED_ORIGINS entries must be exact HTTP(S) origins without paths or wildcards: ${origin}`);
+    }
+  }
+
+  return new Set(origins);
+}
+
 export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'production'; ALLOWED_ORIGINS: string }) {
   const app = express();
   const trustProxy = (environment as any).TRUST_PROXY;
@@ -31,14 +58,11 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
     ? (/^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy)
     : (environment.NODE_ENV === 'production' ? 1 : false));
 
-  const allowedOrigins = environment.ALLOWED_ORIGINS
-    .split(',')
-    .map(origin => origin.trim())
-    .filter(Boolean);
+  const allowedOrigins = parseAllowedOrigins(environment.ALLOWED_ORIGINS);
 
   app.use(cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
       callback(new Error('Origin not allowed'));
     },
     credentials: true,

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
 import { ArrowRight, LoaderCircle, RefreshCw } from 'lucide-react';
-import { firebaseConfigured, getFirebaseAuth } from '../../config/firebase';
+import { firebaseConfigured, firebaseProjectId, getFirebaseAuth } from '../../config/firebase';
+import { firebaseErrorMessage, logFirebaseAuthError } from './firebaseAuthErrors';
 import type { UserRole } from '../../types';
 
 interface PhoneOtpFormProps {
@@ -30,21 +31,6 @@ function normalizeIndianPhone(input: string): string | null {
   if (/^[6-9]\d{9}$/.test(digits)) return `+91${digits}`;
   if (/^91[6-9]\d{9}$/.test(digits)) return `+${digits}`;
   return null;
-}
-
-function firebaseErrorMessage(error: unknown): string {
-  const code = (error as { code?: string })?.code;
-  if (code === 'auth/invalid-phone-number') return 'Enter a valid Indian mobile number.';
-  if (code === 'auth/invalid-verification-code') return 'The OTP is incorrect. Check it and try again.';
-  if (code === 'auth/code-expired' || code === 'auth/session-expired' || code === 'auth/invalid-verification-id') {
-    return 'This OTP has expired. Request a new code.';
-  }
-  if (code === 'auth/too-many-requests') return 'Too many attempts. Please wait before trying again.';
-  if (code === 'auth/quota-exceeded') return 'SMS verification is temporarily unavailable. Please try again later.';
-  if (code === 'auth/network-request-failed') return 'Network error. Check your connection and try again.';
-  if (code === 'auth/captcha-check-failed' || code?.startsWith('auth/recaptcha-')) return 'reCAPTCHA verification failed. Please try again.';
-  if (code === 'auth/operation-not-allowed') return 'Phone sign-in is not enabled in Firebase.';
-  return 'Could not verify this phone number. Please try again.';
 }
 
 export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
@@ -123,7 +109,8 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
       setCode('');
     } catch (sendError) {
       clearVerifier();
-      setError(firebaseErrorMessage(sendError));
+      logFirebaseAuthError(sendError, 'send-otp', firebaseProjectId);
+      setError(firebaseErrorMessage(sendError, firebaseProjectId));
     } finally {
       sendingRef.current = false;
       setIsSending(false);
@@ -159,7 +146,8 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
       clearVerifier();
       onAuthenticated(result.role);
     } catch (verificationError) {
-      setError(firebaseErrorMessage(verificationError));
+      logFirebaseAuthError(verificationError, 'verify-otp', firebaseProjectId);
+      setError(firebaseErrorMessage(verificationError, firebaseProjectId));
       const codeValue = (verificationError as { code?: string })?.code;
       if (codeValue === 'auth/code-expired' || codeValue === 'auth/session-expired') {
         setConfirmation(null);

@@ -5,7 +5,7 @@
 Set these values in the hosting provider's secret/configuration store. Do not commit them:
 
 - `JWT_SECRET`: at least 32 random characters. Rotating it invalidates all active access tokens.
-- `ALLOWED_ORIGINS`: comma-separated exact frontend origins, including approved preview origins only.
+- `ALLOWED_ORIGINS`: comma-separated exact HTTP(S) frontend origins (no paths, wildcards, or trailing slashes), including approved preview origins only. Add each preview deployment's full Vercel origin explicitly.
 - `MONGO_URI`: MongoDB Atlas or self-hosted MongoDB connection string.
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`: test keys in staging and live keys in production.
 - `COMMISSION_PERCENT`: default commission, between 0 and 100.

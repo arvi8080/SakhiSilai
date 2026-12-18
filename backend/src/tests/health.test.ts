@@ -16,7 +16,11 @@ const { createApp } = await import('../app.js');
 describe('Phase 1 health and security', () => {
   const app = createApp({
     NODE_ENV: 'test',
-    ALLOWED_ORIGINS: 'http://localhost:5173'
+    ALLOWED_ORIGINS: [
+      'http://localhost:5173',
+      'https://sakhisilai.vercel.app',
+      'https://sakhisilai-kp5h2qqke-arvindprajapatijan86-gmailcoms-projects.vercel.app'
+    ].join(',')
   });
 
   it('returns a successful root response', async () => {
@@ -44,5 +48,31 @@ describe('Phase 1 health and security', () => {
     const response = await request(app).get('/');
     expect(response.headers['x-content-type-options']).toBe('nosniff');
     expect(response.headers['x-frame-options']).toBe('SAMEORIGIN');
+  });
+
+  it.each([
+    'https://sakhisilai.vercel.app',
+    'https://sakhisilai-kp5h2qqke-arvindprajapatijan86-gmailcoms-projects.vercel.app'
+  ])('allows the configured frontend origin %s', async origin => {
+    const response = await request(app).get('/').set('Origin', origin);
+    expect(response.status).toBe(200);
+    expect(response.headers['access-control-allow-origin']).toBe(origin);
+    expect(response.headers['access-control-allow-credentials']).toBe('true');
+  });
+
+  it.each([
+    'https://sakhisilai-other.vercel.app',
+    'http://sakhisilai.vercel.app',
+    'https://evil.example'
+  ])('rejects an unconfigured frontend origin %s', async origin => {
+    const response = await request(app).get('/').set('Origin', origin);
+    expect(response.status).toBe(403);
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    expect(response.body.code).toBe('FORBIDDEN_ORIGIN');
+  });
+
+  it('rejects wildcard and non-origin entries in configuration', () => {
+    expect(() => createApp({ NODE_ENV: 'test', ALLOWED_ORIGINS: '*' })).toThrow(/wildcards/);
+    expect(() => createApp({ NODE_ENV: 'test', ALLOWED_ORIGINS: 'https://sakhisilai.vercel.app/path' })).toThrow(/exact HTTP\(S\) origins/);
   });
 });

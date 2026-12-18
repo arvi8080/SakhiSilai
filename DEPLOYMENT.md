@@ -34,12 +34,14 @@ The Dockerfile is at [backend/Dockerfile](/C:/SakhiSilai/backend/Dockerfile). It
 3. Open [frontend/vercel.json](/C:/SakhiSilai/frontend/vercel.json). Replace `https://REPLACE-WITH-RENDER-BACKEND-URL.example` with the actual Render HTTPS origin, for example `https://your-service.onrender.com`, and redeploy.
    - This placeholder must not be used in a deployed staging environment.
    - The `/api` rewrite and SPA fallback are intentionally kept in the file.
-4. Set `ALLOWED_ORIGINS` on Render to the exact Vercel staging origin, including scheme and no trailing slash.
+4. Set `ALLOWED_ORIGINS` on Render to the comma-separated, exact Vercel origins (no spaces, paths, or trailing slashes). For the current production and preview deployments, use:
+   `https://sakhisilai.vercel.app,https://sakhisilai-kp5h2qqke-arvindprajapatijan86-gmailcoms-projects.vercel.app`
+   Add each new preview deployment's full origin explicitly; wildcard domains and `*` are not supported.
 5. In **Vercel → Project → Settings → Environment Variables**, add the four Firebase web-app variables listed below to every environment where the frontend is deployed (Production and Preview, as applicable). Get their values from **Firebase Console → Project settings → General → Your apps → Web app config**. Because Vite embeds `VITE_*` values at build time, redeploy the frontend after adding or changing them. Add the Vercel production/preview domains to Firebase Authentication's authorized domains.
 
 ## 4. Firebase phone authentication
 
-1. In Firebase Console, create/select the Firebase project and register the Vite web app. Copy its API key, Auth domain, project ID, and app ID into the frontend settings below.
+1. In Firebase Console, select the same Firebase project where Phone sign-in is enabled and register the Vite web app. Copy that web app's API key, Auth domain, project ID, and app ID into the frontend settings below. The frontend `VITE_FIREBASE_PROJECT_ID` must match the project whose Authentication settings you are checking.
 2. In **Authentication → Sign-in method**, enable **Phone**. Confirm that SMS is allowed for India and add Firebase test phone numbers for development/CI to avoid real SMS charges.
 3. In **Authentication → Settings → Authorized domains**, add `localhost` and the exact Vercel production and preview domains that will host the app.
 4. The frontend uses Firebase Phone Auth's reCAPTCHA verifier. Do not disable Firebase's abuse protection. Firebase issues and verifies the OTP; the backend accepts only a Firebase ID token and derives the phone number from its verified claims.
@@ -76,7 +78,7 @@ Set `VITE_API_URL` in Vercel to the Render backend origin or API base, consisten
 | ADMIN_NAME | yes | Initial admin display name |
 | ADMIN_EMAIL | yes | Initial admin email; used to locate the one-time bootstrap account |
 | ADMIN_PASSWORD | yes; secret | Initial admin password, 12–128 characters; never returned or logged |
-| ALLOWED_ORIGINS | yes | Exact Vercel origin(s), comma-separated |
+| ALLOWED_ORIGINS | yes | Exact HTTP(S) frontend origins, comma-separated with no spaces or paths; production and current preview: `https://sakhisilai.vercel.app,https://sakhisilai-kp5h2qqke-arvindprajapatijan86-gmailcoms-projects.vercel.app` |
 | COMMISSION_PERCENT | yes | Staging value |
 | LOG_LEVEL | yes | Usually `info` |
 | OTP_PROVIDER | yes | `console` is sufficient for Firebase Phone Auth. The legacy backend `/request-otp` route returns 503 in production with `console`; select `twilio` or `msg91` only to enable that route. |
