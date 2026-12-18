@@ -3,7 +3,7 @@ services:
     name: sakhisilai-backend
     runtime: node
     rootDir: backend
-    buildCommand: npm ci
+    buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
     startCommand: npm start
     healthCheckPath: /health
     envVars:
@@ -12,6 +12,12 @@ services:
       - key: NODE_ENV
         value: production
       - key: MONGO_URI
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CLIENT_EMAIL
+        sync: false
+      - key: FIREBASE_PRIVATE_KEY
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
@@ -24,7 +30,7 @@ services:
       - key: SEED_ADMIN_PASSWORD
         sync: false
       - key: OTP_PROVIDER
-        sync: false
+        value: console
       - key: NOTIFICATION_PROVIDER
         sync: false
       - key: TWILIO_ACCOUNT_SID

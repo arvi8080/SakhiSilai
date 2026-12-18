@@ -17,12 +17,12 @@ The free Atlas tier has no application-managed automatic backup/restore guarante
 
 1. Create a Render Web Service from this repository.
 2. Select `backend` as the root directory and use the included `render.yaml` or these settings:
-   - Build: `npm ci`
+   - Build: `npm ci --include=dev && npm run build && npm prune --omit=dev`
    - Start: `npm start`
    - Health: `/health`
    - Runtime: Node
 3. Set `NODE_ENV=production`.
-4. Set the environment variables in the table below. Secrets must be set in Render with sync disabled.
+4. Set the environment variables in the table below. In particular, use `MONGO_URI` (not `MONGODB_URI`) and configure all three Firebase Admin credentials. Firebase Phone Auth does not use `OTP_PROVIDER`; `console` leaves the legacy backend SMS OTP route disabled in production. Configure Twilio or MSG91 only if you intentionally use that legacy route or another Twilio-backed notification feature. Secrets must be set in Render with sync disabled.
 5. Deploy and verify `/health` reports `db: true`.
 
 The Dockerfile is at [backend/Dockerfile](/C:/SakhiSilai/backend/Dockerfile). It is available for platforms that build container images. Render can use its native Node service settings as configured.
@@ -35,19 +35,46 @@ The Dockerfile is at [backend/Dockerfile](/C:/SakhiSilai/backend/Dockerfile). It
    - This placeholder must not be used in a deployed staging environment.
    - The `/api` rewrite and SPA fallback are intentionally kept in the file.
 4. Set `ALLOWED_ORIGINS` on Render to the exact Vercel staging origin, including scheme and no trailing slash.
+5. Add the four `VITE_FIREBASE_*` settings in Vercel and add the Vercel production/preview domains to Firebase Authentication's authorized domains.
 
-## 4. Environment variables
+## 4. Firebase phone authentication
+
+1. In Firebase Console, create/select the Firebase project and register the Vite web app. Copy its API key, Auth domain, project ID, and app ID into the frontend settings below.
+2. In **Authentication → Sign-in method**, enable **Phone**. Confirm that SMS is allowed for India and add Firebase test phone numbers for development/CI to avoid real SMS charges.
+3. In **Authentication → Settings → Authorized domains**, add `localhost` and the exact Vercel production and preview domains that will host the app.
+4. The frontend uses Firebase Phone Auth's reCAPTCHA verifier. Do not disable Firebase's abuse protection. Firebase issues and verifies the OTP; the backend accepts only a Firebase ID token and derives the phone number from its verified claims.
+5. Create a dedicated Firebase service account for the backend. Set the project ID, service-account email, and private key on Render. Grant only the Firebase Authentication permissions needed for token and revocation checks. Never put this service-account private key in Vercel, the frontend, Git, or chat.
+6. For Render's `FIREBASE_PRIVATE_KEY`, paste the service-account PEM key; if entering it as one line, keep newlines escaped as `\n`. The backend converts these escaped newlines before initializing Firebase Admin.
+
+### Firebase environment variables
+
+| Variable | Where | Value |
+|---|---|---|
+| `VITE_FIREBASE_API_KEY` | Vercel and local `frontend/.env.local` | Firebase web-app API key (restrict it to your app domains/APIs) |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Vercel and local `frontend/.env.local` | Firebase project Auth domain |
+| `VITE_FIREBASE_PROJECT_ID` | Vercel and local `frontend/.env.local` | Firebase project ID |
+| `VITE_FIREBASE_APP_ID` | Vercel and local `frontend/.env.local` | Firebase web-app ID |
+| `FIREBASE_PROJECT_ID` | Render and local `backend/.env` | Firebase project ID |
+| `FIREBASE_CLIENT_EMAIL` | Render and local `backend/.env` | Backend service-account email |
+| `FIREBASE_PRIVATE_KEY` | Render and local `backend/.env` | Backend service-account private key; secret |
+
+Set `VITE_API_URL` in Vercel to the Render backend origin or API base, consistent with the Vite app's existing API configuration. Frontend `VITE_*` settings are included in the public build; only Firebase web-app settings belong there. Firebase Admin credentials must remain backend-only.
+
+## 5. Environment variables
 
 | Variable | Server/.env.example | Staging requirement |
 |---|---|---|
 | NODE_ENV | yes | `production` |
 | PORT | yes | Render supplies/uses the platform port |
-| MONGO_URI | yes | Staging Atlas SRV URI; secret |
+| MONGO_URI | yes | Staging Atlas SRV URI; secret. The backend does not read `MONGODB_URI`. |
+| FIREBASE_PROJECT_ID | conditional | Firebase project ID used by the backend |
+| FIREBASE_CLIENT_EMAIL | conditional | Firebase Admin service-account email |
+| FIREBASE_PRIVATE_KEY | conditional; secret | Firebase Admin private key; escape newlines as `\n` if needed |
 | JWT_SECRET | yes | Random 32+ character secret |
 | ALLOWED_ORIGINS | yes | Exact Vercel origin(s), comma-separated |
 | COMMISSION_PERCENT | yes | Staging value |
 | LOG_LEVEL | yes | Usually `info` |
-| OTP_PROVIDER | yes | `twilio` or `msg91`; `console` refuses production startup |
+| OTP_PROVIDER | yes | `console` is sufficient for Firebase Phone Auth. The legacy backend `/request-otp` route returns 503 in production with `console`; select `twilio` or `msg91` only to enable that route. |
 | TWILIO_ACCOUNT_SID | conditional | Twilio SID |
 | TWILIO_AUTH_TOKEN | conditional; secret | Twilio token |
 | TWILIO_FROM_NUMBER | conditional | Twilio SMS origin |
@@ -65,7 +92,7 @@ The Dockerfile is at [backend/Dockerfile](/C:/SakhiSilai/backend/Dockerfile). It
 | TRUST_PROXY | optional | Set from diagnostics below |
 | TRUST_PROXY_DIAGNOSTICS | yes | `true` only while diagnosing; `false` otherwise |
 
-## 5. Trust-proxy diagnostics
+## 6. Trust-proxy diagnostics
 
 For a temporary diagnostic deployment:
 
@@ -78,7 +105,7 @@ For a temporary diagnostic deployment:
 
 Possible values include `1` (one trusted proxy hop) or a provider-specific address/subnet/name where Express supports it. Prefer the narrowest topology that makes `req.ip` represent the actual client. Redeploy after changing the setting.
 
-## 6. First admin
+## 7. First admin
 
 The seed creates an admin and reference services; it does not create demo users.
 
@@ -94,7 +121,7 @@ npm run seed
 
 Remove or protect `SEED_ADMIN_PASSWORD` after the admin is provisioned and rotate the password if it may have been exposed.
 
-## 7. Smoke-test checklist
+## 8. Smoke-test checklist
 
 For staging only:
 
@@ -111,7 +138,7 @@ For staging only:
 - [ ] Verify Vercel SPA routes reload successfully.
 - [ ] Verify CORS only allows configured origins.
 
-## 8. Backups and restore
+## 9. Backups and restore
 
 The free Atlas tier has no automatic backups suitable for a production recovery guarantee.
 
@@ -132,7 +159,7 @@ MONGO_URI='<recovery URI>' npm run db:restore -- ./backups/staging-YYYY-MM-DD
 
 Restore is destructive (`--drop`) and should be rehearsed before production use.
 
-## 9. Rollback
+## 10. Rollback
 
 1. In Render, redeploy the previous known-good commit/container.
 2. In Vercel, promote the previous deployment.
@@ -140,11 +167,11 @@ Restore is destructive (`--drop`) and should be rehearsed before production use.
 4. Restore database data only when the bad deployment actually changed persistent data; otherwise do not restore.
 5. If secrets changed, revoke/rotate old provider, Atlas, JWT, and Razorpay credentials and invalidate affected sessions.
 
-## 10. Secret rotation
+## 11. Secret rotation
 
 Rotate MongoDB database users, `JWT_SECRET`, admin password, SMS providers, and Razorpay secrets individually. Deploy the new values, verify health/login, revoke the old versions, and force session invalidation where signing/session secrets changed.
 
-## 11. Local replica set
+## 12. Local replica set
 
 ```text
 mongod --dbpath C:\mongo-rs-data --replSet rs0 --port 27017 --bind_ip 127.0.0.1

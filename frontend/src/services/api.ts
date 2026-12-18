@@ -429,6 +429,32 @@ export async function verifyOtpApi(input: {
   return result as { success: true; accessToken: string; data: User };
 }
 
+export async function exchangeFirebaseTokenApi(
+  idToken: string,
+  profile: {
+    name?: string;
+    role: 'customer' | 'sakhi';
+    village?: string;
+    district?: string;
+    state?: string;
+  }
+): Promise<{ success: true; token: string; data: User }> {
+  const res = await fetch(`${API_BASE_URL}/auth/firebase/session`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`
+    },
+    body: JSON.stringify(profile),
+    credentials: 'include'
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success) {
+    throw new Error(result.message || 'Phone sign-in could not be completed.');
+  }
+  return { success: true, token: result.accessToken as string, data: result.data as User };
+}
+
 export async function refreshAuthSessionApi() {
   const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
     method: 'POST',

@@ -1,12 +1,19 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { User, UserRole } from '../types';
-import { fetchCurrentUserApi, refreshAuthSessionApi, loginUserApi, registerUserApi, forgotPasswordApi, resetPasswordApi, updateUserAvatarApi, logoutApi, setAccessToken, clearAccessToken, hasAccessToken } from '../services/api';
+import { fetchCurrentUserApi, refreshAuthSessionApi, loginUserApi, registerUserApi, exchangeFirebaseTokenApi, forgotPasswordApi, resetPasswordApi, updateUserAvatarApi, logoutApi, setAccessToken, clearAccessToken, hasAccessToken } from '../services/api';
 
 interface AuthContextType {
   currentUser: User;
   currentRole: UserRole;
   isLoggedIn: boolean;
   loginWithCredentials: (emailOrPhone: string, password?: string) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
+  loginWithFirebaseToken: (idToken: string, profile: {
+    name?: string;
+    role: 'customer' | 'sakhi';
+    village?: string;
+    district?: string;
+    state?: string;
+  }) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   registerWithCredentials: (userData: Record<string, string>) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   forgotPassword: (email: string) => Promise<{ success: boolean; message?: string }>;
   resetPassword: (email: string, newPassword: string) => Promise<{ success: boolean; message?: string }>;
@@ -34,12 +41,16 @@ const NEW_CUSTOMER: User = {
   createdAt: new Date().toISOString().split('T')[0]
 };
 
+function normalizeApiUser(user: User): User {
+  return user.role === 'sakhi' ? { ...user, role: 'tailor' } : user;
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const saved = localStorage.getItem('sakhisilai_auth_user');
-    return saved ? JSON.parse(saved) : NEW_CUSTOMER;
+    return saved ? normalizeApiUser(JSON.parse(saved) as User) : NEW_CUSTOMER;
   });
 
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
@@ -72,8 +83,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAccessToken(refreshed.accessToken);
         const result = await fetchCurrentUserApi();
         if (!active) return;
-        setCurrentUser(result.data);
-        setCurrentRoleState(result.data.role);
+        const user = normalizeApiUser(result.data);
+        setCurrentUser(user);
+        setCurrentRoleState(user.role);
         setIsLoggedIn(true);
       })
       .catch(() => {
@@ -98,8 +110,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const result = await fetchCurrentUserApi();
         if (!active) return;
         setAccessToken(result.token);
-        setCurrentUser(result.data);
-        setCurrentRoleState(result.data.role);
+        const user = normalizeApiUser(result.data);
+        setCurrentUser(user);
+        setCurrentRoleState(user.role);
         setIsLoggedIn(true);
       } catch (error) {
         if (active) console.error('Could not refresh the current user session:', error);
@@ -129,7 +142,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // 1. Try Backend API Verification
     const res = await loginUserApi(cleanInput, password);
     if (res && res.success && res.data && res.token) {
-      const userRecord: User = res.data;
+      const userRecord = normalizeApiUser(res.data as User);
       setAccessToken(res.token);
       setIsLoggedIn(true);
       setCurrentUser(userRecord);
@@ -140,16 +153,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: false, message: res?.message || 'Invalid email or password.' };
   };
 
+  const loginWithFirebaseToken = async (
+    idToken: string,
+    profile: { name?: string; role: 'customer' | 'sakhi'; village?: string; district?: string; state?: string }
+  ): Promise<{ success: boolean; role?: UserRole; message?: string }> => {
+    try {
+      const result = await exchangeFirebaseTokenApi(idToken, profile);
+      const user = normalizeApiUser(result.data);
+      setAccessToken(result.token);
+      setCurrentUser(user);
+      setCurrentRoleState(user.role);
+      setIsLoggedIn(true);
+      return { success: true, role: user.role };
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : 'Phone sign-in could not be completed.'
+      };
+    }
+  };
+
   const registerWithCredentials = async (userData: Record<string, string>) => {
     const res = await registerUserApi(userData);
     if (!res?.success || !res.data || !res.token) {
       return { success: false, message: res?.message || 'Registration could not be completed.' };
     }
+    const user = normalizeApiUser(res.data as User);
     setAccessToken(res.token);
-    setCurrentUser(res.data as User);
-    setCurrentRoleState(res.data.role as UserRole);
+    setCurrentUser(user);
+    setCurrentRoleState(user.role);
     setIsLoggedIn(true);
-    return { success: true, role: res.data.role as UserRole };
+    return { success: true, role: user.role };
   };
 
   const forgotPassword = async (email: string): Promise<{ success: boolean; message?: string }> => {
@@ -181,7 +215,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateUserAvatar = async (avatar: string) => {
-    const updatedUser = await updateUserAvatarApi(avatar);
+    const updatedUser = normalizeApiUser(await updateUserAvatarApi(avatar));
     setCurrentUser(updatedUser);
   };
 
@@ -192,6 +226,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentRole,
         isLoggedIn,
         loginWithCredentials,
+        loginWithFirebaseToken,
         registerWithCredentials,
         forgotPassword,
         resetPassword,

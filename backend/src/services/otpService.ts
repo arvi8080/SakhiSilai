@@ -11,6 +11,10 @@ function phoneKey(phone: string) {
   return createHash('sha256').update(phone).digest('hex');
 }
 
+export function isBackendOtpDeliveryAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV !== 'production' || (env.OTP_PROVIDER || 'console') !== 'console';
+}
+
 export class ConsoleOtpService implements OtpService {
   async issue(phone: string, purpose: 'login' | 'verify', ip: string) {
     const code = String(randomInt(100000, 1000000));

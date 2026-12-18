@@ -6,9 +6,11 @@ import { User } from '../models/User.js';
 import { OtpRequest } from '../models/OtpRequest.js';
 import { RefreshToken } from '../models/RefreshToken.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
-import { otpService } from '../services/otpService.js';
+import { isBackendOtpDeliveryAvailable, otpService } from '../services/otpService.js';
 import { writeAudit } from '../services/auditService.js';
 import { asyncHandler, hashPassword, verifyPassword, issueAccessToken, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
+import { requireFirebaseToken, type FirebaseAuthenticatedRequest } from '../middleware/firebaseAuth.js';
+import { rateLimit } from '../middleware/rateLimit.js';
 
 export const authRouter = Router();
 
@@ -31,6 +33,25 @@ const adminLoginSchema = z.object({
   identifier: z.string().trim().min(3).max(254),
   password: z.string().min(12).max(128)
 }).strict();
+const firebaseSessionSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  role: z.enum(['customer', 'sakhi']).default('customer'),
+  village: z.string().trim().min(1).max(100).optional(),
+  district: z.string().trim().min(1).max(100).optional(),
+  state: z.string().trim().min(1).max(100).optional()
+}).strict();
+
+export function firebasePhoneVariants(phone: string): string[] | null {
+  if (!/^\+91[6-9]\d{9}$/.test(phone)) return null;
+  const localNumber = phone.slice(3);
+  return [phone, `91${localNumber}`, localNumber];
+}
+
+export function verifiedFirebasePhone(firebaseUser?: FirebaseAuthenticatedRequest['firebaseUser']): string | null {
+  if (firebaseUser?.firebase?.sign_in_provider !== 'phone') return null;
+  const phone = firebaseUser.phone_number;
+  return phone && firebasePhoneVariants(phone) ? phone : null;
+}
 
 function hashToken(token: string) {
   return createHash('sha256').update(token).digest('hex');
@@ -76,8 +97,96 @@ function safeUser(user: any) {
   };
 }
 
+authRouter.post('/firebase/session', rateLimit(10, 15 * 60_000), requireFirebaseToken, asyncHandler(async (req, res) => {
+  const input = firebaseSessionSchema.parse(req.body);
+  const firebaseUser = (req as FirebaseAuthenticatedRequest).firebaseUser;
+  const phone = verifiedFirebasePhone(firebaseUser);
+  const phoneVariants = phone ? firebasePhoneVariants(phone) : null;
+  if (!phone || !phoneVariants) {
+    res.status(401).json({ success: false, message: 'A verified Indian phone number is required.', code: 'VERIFIED_PHONE_REQUIRED' });
+    return;
+  }
+
+  let matches = await User.find({ phone: { $in: phoneVariants } }).limit(2);
+  if (matches.length > 1) {
+    res.status(409).json({ success: false, message: 'This phone number is linked to multiple accounts. Contact support.', code: 'DUPLICATE_PHONE_ACCOUNTS' });
+    return;
+  }
+
+  let user = matches[0];
+  if (!user) {
+    if (!input.name) {
+      res.status(409).json({ success: false, message: 'Please register with your name to continue.', code: 'PROFILE_REQUIRED' });
+      return;
+    }
+    if (input.role === 'sakhi' && (!input.village || !input.district || !input.state)) {
+      res.status(400).json({ success: false, message: 'Location is required for a Sakhi account.', code: 'SAKHI_PROFILE_REQUIRED' });
+      return;
+    }
+
+    try {
+      user = await User.create({
+        name: input.name,
+        phone,
+        phoneVerified: true,
+        role: input.role,
+        isActive: true,
+        isBlocked: false
+      });
+    } catch (error) {
+      if ((error as { code?: number })?.code !== 11000) throw error;
+      matches = await User.find({ phone: { $in: phoneVariants } }).limit(2);
+      if (matches.length > 1) {
+        res.status(409).json({ success: false, message: 'This phone number is linked to multiple accounts. Contact support.', code: 'DUPLICATE_PHONE_ACCOUNTS' });
+        return;
+      }
+      user = matches[0];
+      if (!user) {
+        res.status(409).json({ success: false, message: 'This phone number is already linked to an account.', code: 'PHONE_ACCOUNT_CONFLICT' });
+        return;
+      }
+    }
+  }
+
+  if (user.isBlocked || !user.isActive) {
+    res.status(403).json({ success: false, message: 'This account is unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+    return;
+  }
+
+  if (user.role === 'sakhi' && input.village && input.district && input.state) {
+    await SakhiProfile.findOneAndUpdate(
+      { user: user._id },
+      { $setOnInsert: { user: user._id, village: input.village, district: input.district, state: input.state } },
+      { upsert: true, new: true }
+    );
+  }
+
+  user.phone = phone;
+  user.phoneVerified = true;
+  user.lastLoginAt = new Date();
+  try {
+    await user.save();
+  } catch (error) {
+    if ((error as { code?: number })?.code !== 11000) throw error;
+    res.status(409).json({ success: false, message: 'This phone number is linked to another account. Contact support.', code: 'PHONE_ACCOUNT_CONFLICT' });
+    return;
+  }
+  await writeAudit({ actor: String(user._id), action: 'auth.firebase-login', entity: 'User', entityId: String(user._id), ip: req.ip });
+  const session = await issueSession(res, String(user._id), user.role as 'customer' | 'sakhi' | 'admin');
+  res.json({ success: true, accessToken: session.accessToken, data: safeUser(user) });
+}));
+
 authRouter.post('/request-otp', asyncHandler(async (req, res) => {
   const input = requestOtpSchema.parse(req.body);
+  if (!isBackendOtpDeliveryAvailable()) {
+    res.status(503).json({
+      success: false,
+      message: 'Backend SMS OTP is disabled. Use Firebase phone authentication.',
+      code: 'OTP_DELIVERY_UNAVAILABLE'
+    });
+    return;
+  }
+
   const ip = req.ip || 'unknown';
   const phoneHash = createHash('sha256').update(input.phone).digest('hex');
   const ipHash = createHash('sha256').update(ip).digest('hex');

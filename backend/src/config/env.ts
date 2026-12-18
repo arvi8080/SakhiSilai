@@ -4,6 +4,9 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   MONGO_URI: z.string().min(1),
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.string().optional(),
   JWT_SECRET: z.string().min(32),
   ALLOWED_ORIGINS: z.string().min(1),
   COMMISSION_PERCENT: z.coerce.number().min(0).max(100).default(5),
@@ -40,8 +43,12 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): Environment {
   }
 
   const config = result.data;
-  if (config.NODE_ENV === 'production' && config.OTP_PROVIDER === 'console') {
-    throw new Error('OTP_PROVIDER=console is not allowed in production');
+  const firebaseCredentials = [config.FIREBASE_PROJECT_ID, config.FIREBASE_CLIENT_EMAIL, config.FIREBASE_PRIVATE_KEY];
+  if (firebaseCredentials.some(Boolean) && !firebaseCredentials.every(Boolean)) {
+    throw new Error('FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY must be configured together');
+  }
+  if (config.NODE_ENV === 'production' && !firebaseCredentials.every(Boolean)) {
+    throw new Error('FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY are required in production');
   }
   if (config.RAZORPAY_ENABLED === 'true') {
     if (!config.RAZORPAY_KEY_ID || !config.RAZORPAY_KEY_SECRET || !config.RAZORPAY_WEBHOOK_SECRET) {

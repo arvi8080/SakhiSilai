@@ -14,6 +14,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import { UP_DISTRICTS } from '../../data/upDistricts';
+import { PhoneOtpForm } from '../../components/auth/PhoneOtpForm';
 
 interface AuthPagesProps {
   setActiveTab: (tab: string) => void;
@@ -23,6 +24,7 @@ interface AuthPagesProps {
 export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode = 'login' }) => {
   const {
     loginWithCredentials,
+    loginWithFirebaseToken,
     registerWithCredentials,
     forgotPassword,
     resetPassword,
@@ -42,7 +44,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
     } else {
       if (role === 'admin') {
         setActiveTab('admin_dashboard');
-      } else if (role === 'tailor') {
+      } else if (role === 'tailor' || role === 'sakhi') {
         setActiveTab('tailor_dashboard');
       } else {
         setActiveTab('customer_dashboard');
@@ -321,6 +323,19 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
             </button>
           </form>
 
+          <PhoneOtpForm
+            signup={false}
+            initialPhone={phone}
+            initialName={name}
+            onNameChange={setName}
+            village={village}
+            district={district}
+            state={stateVal}
+            onPhoneChange={setPhone}
+            onAuthenticate={loginWithFirebaseToken}
+            onAuthenticated={completeAuthRedirect}
+          />
+
           <div className="text-center pt-2 border-t border-stone-100">
             <p className="text-xs text-stone-500 font-medium">
               {lang === 'hi' ? 'खाता नहीं है?' : "Don't have an account?"}{' '}
@@ -483,6 +498,19 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          <PhoneOtpForm
+            signup
+            initialPhone={phone}
+            initialName={name}
+            onNameChange={setName}
+            village={village}
+            district={district}
+            state={stateVal}
+            onPhoneChange={setPhone}
+            onAuthenticate={loginWithFirebaseToken}
+            onAuthenticated={completeAuthRedirect}
+          />
 
           <div className="text-center pt-2 border-t border-stone-100">
             <p className="text-xs text-stone-500 font-medium">
