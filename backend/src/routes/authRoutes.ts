@@ -87,7 +87,7 @@ function safeUser(user: any) {
   return {
     id: String(user._id),
     name: user.name,
-    phone: user.phone,
+    phone: user.phone || '',
     email: user.email,
     role: user.role,
     isActive: user.isActive,

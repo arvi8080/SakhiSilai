@@ -7,7 +7,10 @@ const productionEnvironment: NodeJS.ProcessEnv = {
   FIREBASE_CLIENT_EMAIL: 'firebase-admin@sakhisilai-test.iam.gserviceaccount.com',
   FIREBASE_PRIVATE_KEY: 'test-private-key',
   JWT_SECRET: 'production-test-secret-that-is-at-least-32-characters',
-  ALLOWED_ORIGINS: 'https://sakhisilai.example'
+  ALLOWED_ORIGINS: 'https://sakhisilai.example',
+  ADMIN_NAME: 'Initial Admin',
+  ADMIN_EMAIL: 'admin@sakhisilai.example',
+  ADMIN_PASSWORD: 'Strong-Initial-Admin-Password-123'
 };
 
 describe('production environment validation', () => {

@@ -71,6 +71,9 @@ Set `VITE_API_URL` in Vercel to the Render backend origin or API base, consisten
 | FIREBASE_CLIENT_EMAIL | conditional | Firebase Admin service-account email |
 | FIREBASE_PRIVATE_KEY | conditional; secret | Firebase Admin private key; escape newlines as `\n` if needed |
 | JWT_SECRET | yes | Random 32+ character secret |
+| ADMIN_NAME | yes | Initial admin display name |
+| ADMIN_EMAIL | yes | Initial admin email; used to locate the one-time bootstrap account |
+| ADMIN_PASSWORD | yes; secret | Initial admin password, 12–128 characters; never returned or logged |
 | ALLOWED_ORIGINS | yes | Exact Vercel origin(s), comma-separated |
 | COMMISSION_PERCENT | yes | Staging value |
 | LOG_LEVEL | yes | Usually `info` |
@@ -88,7 +91,6 @@ Set `VITE_API_URL` in Vercel to the Render backend origin or API base, consisten
 | RAZORPAY_KEY_SECRET | conditional; secret | Razorpay secret |
 | RAZORPAY_WEBHOOK_SECRET | conditional; secret | Razorpay webhook secret |
 | SENTRY_DSN | optional; secret | Sentry DSN |
-| SEED_ADMIN_PASSWORD | yes | Initial admin password; secret |
 | TRUST_PROXY | optional | Set from diagnostics below |
 | TRUST_PROXY_DIAGNOSTICS | yes | `true` only while diagnosing; `false` otherwise |
 
@@ -105,21 +107,11 @@ For a temporary diagnostic deployment:
 
 Possible values include `1` (one trusted proxy hop) or a provider-specific address/subnet/name where Express supports it. Prefer the narrowest topology that makes `req.ip` represent the actual client. Redeploy after changing the setting.
 
-## 7. First admin
+## 7. Initial admin account
 
-The seed creates an admin and reference services; it does not create demo users.
+The backend creates the initial admin automatically after connecting to MongoDB if `ADMIN_EMAIL` does not already belong to a user. Set `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in Render before deploying. The password must be 12–128 characters and is stored only as a bcrypt hash. Subsequent startups leave an existing admin account and password unchanged. If the configured email already belongs to a non-admin account, startup fails instead of promoting that account.
 
-Run only in a controlled staging job/container:
-
-```sh
-cd backend
-MONGO_URI='<staging Atlas URI>' \
-NODE_ENV=production \
-SEED_ADMIN_PASSWORD='<strong random value>' \
-npm run seed
-```
-
-Remove or protect `SEED_ADMIN_PASSWORD` after the admin is provisioned and rotate the password if it may have been exposed.
+The admin signs in through the existing email/password login form. The account receives the existing `admin` role and uses the existing admin authorization middleware. The `seed` script now seeds reference data only; it no longer creates or resets an admin password.
 
 ## 8. Smoke-test checklist
 

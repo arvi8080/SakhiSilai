@@ -4,6 +4,9 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   MONGO_URI: z.string().min(1),
+  ADMIN_NAME: z.preprocess(value => value === '' ? undefined : value, z.string().trim().min(2).max(100).optional()),
+  ADMIN_EMAIL: z.preprocess(value => value === '' ? undefined : value, z.string().trim().email().transform(value => value.toLowerCase()).optional()),
+  ADMIN_PASSWORD: z.preprocess(value => value === '' ? undefined : value, z.string().min(12).max(128).optional()),
   FIREBASE_PROJECT_ID: z.string().optional(),
   FIREBASE_CLIENT_EMAIL: z.string().optional(),
   FIREBASE_PRIVATE_KEY: z.string().optional(),
@@ -43,6 +46,14 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): Environment {
   }
 
   const config = result.data;
+  const adminCredentials = [config.ADMIN_NAME, config.ADMIN_EMAIL, config.ADMIN_PASSWORD];
+  if (adminCredentials.some(Boolean) && !adminCredentials.every(Boolean)) {
+    throw new Error('ADMIN_NAME, ADMIN_EMAIL, and ADMIN_PASSWORD must be configured together');
+  }
+  if (config.NODE_ENV === 'production' && !adminCredentials.every(Boolean)) {
+    throw new Error('ADMIN_NAME, ADMIN_EMAIL, and ADMIN_PASSWORD are required in production');
+  }
+
   const firebaseCredentials = [config.FIREBASE_PROJECT_ID, config.FIREBASE_CLIENT_EMAIL, config.FIREBASE_PRIVATE_KEY];
   if (firebaseCredentials.some(Boolean) && !firebaseCredentials.every(Boolean)) {
     throw new Error('FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY must be configured together');

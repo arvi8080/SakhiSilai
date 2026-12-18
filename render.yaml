@@ -23,12 +23,16 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: ADMIN_NAME
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
       - key: COMMISSION_PERCENT
         value: "5"
       - key: LOG_LEVEL
         value: info
-      - key: SEED_ADMIN_PASSWORD
-        sync: false
       - key: OTP_PROVIDER
         value: console
       - key: NOTIFICATION_PROVIDER

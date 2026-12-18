@@ -1,39 +1,13 @@
 require('dotenv').config();
 
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
 
 async function main() {
   const uri = process.env.MONGO_URI;
   if (!uri) throw new Error('MONGO_URI is required');
-  if (process.env.NODE_ENV === 'production' && !process.env.SEED_ADMIN_PASSWORD) {
-    throw new Error('SEED_ADMIN_PASSWORD is required in production');
-  }
 
   await mongoose.connect(uri);
   const db = mongoose.connection.db;
-
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD || 'Development-Only-Admin-123';
-  const adminPasswordHash = await bcrypt.hash(adminPassword, 12);
-  await db.collection('users').updateOne(
-    { role: 'admin', $or: [{ phone: '+919999900001' }, { email: 'admin@sakhisilai.org' }] },
-    {
-      $set: {
-        name: 'SakhiSilai Admin',
-        phone: '+919999900001',
-        email: 'admin@sakhisilai.org',
-        passwordHash: adminPasswordHash,
-        role: 'admin',
-        isActive: true,
-        isBlocked: false,
-        language: 'hi',
-        lastLoginAt: null,
-        failedLoginAttempts: 0
-      },
-      $setOnInsert: { createdAt: new Date() }
-    },
-    { upsert: true }
-  );
 
   const services = [
     ['blouse', 'ब्लाउज सिलाई', 'Blouse Stitching', 'Blouse Stitching', 'blouse', 250, 900, 3],
@@ -77,7 +51,7 @@ async function main() {
     { upsert: true }
   );
 
-  console.log(`Seed completed: 1 admin and ${services.length} services${process.env.NODE_ENV === 'production' ? '' : '; no demo users'}`);
+  console.log(`Seed completed: ${services.length} services`);
 }
 
 main()
