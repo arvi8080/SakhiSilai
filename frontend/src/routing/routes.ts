@@ -3,6 +3,7 @@ export interface NavigationDetails {
   designId?: string;
   orderId?: string;
   categoryId?: string;
+  pincode?: string;
 }
 
 const STATIC_PATHS: Record<string, string> = {
@@ -30,10 +31,16 @@ const STATIC_PATHS: Record<string, string> = {
 
 export function getPathForTab(tab: string, details: NavigationDetails = {}): string {
   if (tab === 'find_tailors' && details.categoryId) {
-    return `/tailors?category=${encodeURIComponent(details.categoryId)}`;
+    const params = new URLSearchParams({ category: details.categoryId });
+    if (details.pincode) params.set('pincode', details.pincode);
+    return `/tailors?${params.toString()}`;
+  }
+  if (tab === 'find_tailors' && details.pincode) {
+    return `/tailors?pincode=${encodeURIComponent(details.pincode)}`;
   }
   if (tab === 'tailor_profile') {
-    return details.tailorId ? `/tailors/${encodeURIComponent(details.tailorId)}` : '/tailors';
+    const path = details.tailorId ? `/tailors/${encodeURIComponent(details.tailorId)}` : '/tailors';
+    return details.pincode ? `${path}?pincode=${encodeURIComponent(details.pincode)}` : path;
   }
   if (tab === 'create_order') {
     const params = new URLSearchParams();

@@ -119,12 +119,12 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
 
               <div className="rounded-xl bg-stone-50 p-3 space-y-1">
                 <h5 className="font-bold text-stone-900">
-                  {lang === 'hi' ? 'प्र. क्या दर्जी से कोई कमीशन लिया जाता है?' : 'Q. Is there any commission taken from tailors?'}
+                  {lang === 'hi' ? 'प्र. मैं अपने क्षेत्र की सखी कैसे खोजूं?' : 'Q. How do I find a Sakhi in my area?'}
                 </h5>
                 <p className="text-[11px] text-stone-600">
                   {lang === 'hi'
-                    ? 'नहीं! सखीसिलाई दर्जियों से 0% कमीशन लेता है। पूरी कमाई दर्जी बहन को मिलती है।'
-                    : 'No! SakhiSilai takes 0% commission from tailors. 100% payout goes to the tailor.'}
+                    ? 'अपना गाँव और सेवा चुनें, फिर उपलब्ध सखियों की प्रोफ़ाइल देखें।'
+                    : 'Choose your village and service to view available Sakhi profiles.'}
                 </p>
               </div>
             </div>

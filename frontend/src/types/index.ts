@@ -139,14 +139,13 @@ export interface Order {
   measurements: MeasurementProfile | string | Record<string, unknown>;
   specialInstructions: string;
   requiredDate: string;
-  appointmentDate?: string;
-  appointmentTimeSlot?: string;
-  appointmentNotes?: string;
   createdAt: string;
   updatedAt: string;
   statusHistory: StatusHistoryEntry[];
   rating?: number;
   reviewText?: string;
+  sakhiPhone?: string;
+  sakhiAddress?: string;
 }
 
 export interface OrderPlacementInput {

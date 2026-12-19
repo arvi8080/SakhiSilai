@@ -15,15 +15,15 @@ export const HowItWorksPage: React.FC<HowItWorksPageProps> = ({ setActiveTab }) 
       number: '1',
       title: lang === 'hi' ? 'गाँव चुनें' : 'Choose your village',
       text: lang === 'hi'
-        ? 'अपना गाँव चुनें और पास के सत्यापित दर्जी देखें।'
-        : 'Pick your village and browse trusted home tailors nearby.'
+        ? 'अपना गाँव चुनें और पास की सत्यापित सखियों को देखें।'
+        : 'Pick your village and browse verified Sakhis nearby.'
     },
     {
       number: '2',
       title: lang === 'hi' ? 'ऑर्डर भेजें' : 'Send request',
       text: lang === 'hi'
-        ? 'आकृति, माप और डिज़ाइन चुनकर अनुरोध भेजें।'
-        : 'Share your style, fabric requirement, and delivery preference.'
+        ? 'डिज़ाइन और नाप चुनकर कीमत देखकर अनुरोध भेजें।'
+        : 'Choose a design and measurements, review the price, and send an order request.'
     },
     {
       number: '3',
@@ -60,8 +60,8 @@ export const HowItWorksPage: React.FC<HowItWorksPageProps> = ({ setActiveTab }) 
       number: '3',
       title: lang === 'hi' ? 'सीधा भुगतान' : 'Direct earning',
       text: lang === 'hi'
-        ? 'संपूर्ण भुगतान सीधे ग्राहक से प्राप्त करें।'
-        : 'Receive honest, direct payment from the customer after handover.'
+        ? 'भुगतान की व्यवस्था सखी और ग्राहक सीधे करते हैं। ऐप भुगतान नहीं लेता या दर्ज नहीं करता।'
+        : 'Payment is arranged directly between the customer and Sakhi; the app does not collect or record payment.'
     }
   ];
 
@@ -79,8 +79,8 @@ export const HowItWorksPage: React.FC<HowItWorksPageProps> = ({ setActiveTab }) 
 
         <p className="mx-auto mt-4 max-w-2xl text-base leading-7 text-stone-600">
           “Ghar Se Hunar, Apni Kamai” — {lang === 'hi'
-            ? 'दर्जी घर पर रहती है, ग्राहक उसी गाँव में उसके घर तक जाता है।'
-            : 'The tailor stays at home, and the customer visits her nearby home in the same village.'}
+            ? 'पास की सत्यापित सखियों से सिलाई सेवा चुनें।'
+            : 'Choose stitching services from verified Sakhis nearby.'}
         </p>
 
         <div className="mt-6 inline-flex rounded-full border border-stone-200 bg-stone-100 p-1.5 shadow-inner">

@@ -50,9 +50,9 @@ export const AboutContactPage: React.FC = () => {
           <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center">
             <ShieldCheck className="w-6 h-6" />
           </div>
-          <h3 className="font-extrabold text-lg text-stone-900">100% Payout Model</h3>
+          <h3 className="font-extrabold text-lg text-stone-900">Local Sakhi Services</h3>
           <p className="text-xs text-stone-600 leading-relaxed">
-            SakhiSilai takes ZERO commission from tailors. 100% of the stitching fee goes directly to the woman tailor.
+            Find verified Sakhis offering stitching services in nearby villages.
           </p>
         </div>
 

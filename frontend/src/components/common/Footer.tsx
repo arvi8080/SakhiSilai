@@ -101,7 +101,7 @@ export const Footer: React.FC<FooterProps> = ({ setActiveTab }) => {
             <ul className="space-y-3 text-sm text-stone-600">
               <li className="flex items-start gap-3">
                 <ShieldCheck className="mt-0.5 h-4 w-4 text-emerald-400" />
-                <span>{lang === 'hi' ? 'दर्जी बहनों को सीधे भुगतान' : 'Direct payouts to skilled tailors'}</span>
+                <span>{lang === 'hi' ? 'पास की सखियों की सेवाएं' : 'Stitching services from nearby Sakhis'}</span>
               </li>
               <li className="flex items-start gap-3">
                 <Heart className="mt-0.5 h-4 w-4 text-pink-400" />

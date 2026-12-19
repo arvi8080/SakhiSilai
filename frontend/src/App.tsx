@@ -77,6 +77,7 @@ const AppContent: React.FC = () => {
     : selectedDesignId;
   const selectedOrderIdForRoute = routeOrderId || searchParams.get('orderId') || selectedOrderId;
   const categoryFilterForRoute = searchParams.get('category') || undefined;
+  const pincodeFilterForRoute = searchParams.get('pincode') || undefined;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
@@ -131,7 +132,7 @@ const AppContent: React.FC = () => {
     setRedirectNotice
   ]);
 
-  const handleNavigate = (tab: string, extraData?: { tailorId?: string; designId?: string; orderId?: string; categoryId?: string }) => {
+  const handleNavigate = (tab: string, extraData?: { tailorId?: string; designId?: string; orderId?: string; categoryId?: string; pincode?: string }) => {
     // Unified Join / Become a Tailor routing logic
     if (tab === 'become_tailor' || tab === 'join_tailor') {
       if (!isLoggedIn) {
@@ -194,13 +195,13 @@ const AppContent: React.FC = () => {
     }));
   };
 
-  const handleSelectTailor = (tailorId: string) => {
+  const handleSelectTailor = (tailorId: string, pincode?: string) => {
     setSelectedTailorId(tailorId);
-    handleNavigate('tailor_profile', { tailorId });
+    handleNavigate('tailor_profile', { tailorId, pincode });
   };
 
   const handleBookDesign = (tailorId: string, designId?: string) => {
-    handleNavigate('create_order', { tailorId, designId });
+    handleNavigate('create_order', { tailorId, designId, pincode: pincodeFilterForRoute });
   };
 
   const handleOrderCreated = (orderId: string) => {
@@ -286,6 +287,7 @@ const AppContent: React.FC = () => {
               key={categoryFilterForRoute ?? 'all'}
               onSelectTailor={handleSelectTailor}
               selectedCategoryFilter={categoryFilterForRoute}
+              selectedPincodeFilter={pincodeFilterForRoute}
             />
           )}
 
@@ -301,6 +303,7 @@ const AppContent: React.FC = () => {
             <CreateOrderPage
               tailorId={selectedTailorIdForRoute}
               preSelectedDesignId={selectedDesignIdForRoute}
+              initialPincode={pincodeFilterForRoute}
               setActiveTab={handleNavigate}
               onOrderCreated={handleOrderCreated}
             />

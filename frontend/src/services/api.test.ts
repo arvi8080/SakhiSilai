@@ -224,18 +224,11 @@ describe('email and password auth API paths', () => {
           .mockResolvedValueOnce(new Response(JSON.stringify({
             success: true,
             data: {
-              sakhiId: orderInput.sakhiId,
-              serviceId: orderInput.serviceId,
-              serviceName: 'Custom Design',
-              designId: 'design-1',
-              stitchingRate: 300,
-              designPrice: 450,
-              pricingRule: 'design-price-overrides-service',
-              designAdjustment: 0,
-              totalAmount: 450,
-              commissionPercent: 0,
-              commissionAmount: 0,
-              sakhiAmount: 450
+            unitPrice: 450,
+            quantity: 1,
+            deliveryFee: null,
+            total: 450,
+            estimatedDays: 3
             }
           }), { status: 200 }));
         vi.stubGlobal('fetch', fetchMock);
@@ -243,21 +236,26 @@ describe('email and password auth API paths', () => {
         await expect(fetchOrderableServicesApi()).resolves.toMatchObject([{ id: orderInput.serviceId, category: 'blouse' }]);
         await expect(fetchOrderQuoteApi({
           sakhiId: orderInput.sakhiId,
-          deliveryPincode: orderInput.deliveryPincode,
-          designId: 'design-1'
+          pincode: orderInput.deliveryPincode,
+          designId: 'design-1',
+          quantity: 1
         })).resolves.toMatchObject({
-          stitchingRate: 300,
-          designPrice: 450,
-          pricingRule: 'design-price-overrides-service',
-          designAdjustment: 0,
-          totalAmount: 450,
-          commissionPercent: 0,
-          commissionAmount: 0,
-          sakhiAmount: 450
+          unitPrice: 450,
+          quantity: 1,
+          deliveryFee: null,
+          total: 450,
+          estimatedDays: 3
         });
-        expect(fetchMock.mock.calls[1][0]).toBe(
-          `${API_BASE_URL}/orders/quote?sakhiId=${orderInput.sakhiId}&deliveryPincode=226301&quantity=1&designId=design-1`
-        );
+        expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/orders/quote`);
+        expect(fetchMock.mock.calls[1][1]).toMatchObject({
+          method: 'POST',
+          body: JSON.stringify({
+            sakhiId: orderInput.sakhiId,
+            pincode: orderInput.deliveryPincode,
+            quantity: 1,
+            designId: 'design-1'
+          })
+        });
       });
 
       it('keeps an empty service catalog empty without inventing options or prices', async () => {
@@ -367,8 +365,9 @@ describe('email and password auth API paths', () => {
 
         await expect(fetchOrderQuoteApi({
           sakhiId: orderInput.sakhiId,
-          deliveryPincode: orderInput.deliveryPincode,
-          serviceId: orderInput.serviceId
+          pincode: orderInput.deliveryPincode,
+          serviceId: orderInput.serviceId,
+          quantity: 1
         })).rejects.toThrow('This Sakhi has no valid active price');
       });
 

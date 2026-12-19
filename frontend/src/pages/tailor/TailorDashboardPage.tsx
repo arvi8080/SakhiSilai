@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -7,7 +7,9 @@ import { imageSource } from '../../utils/imageSource';
 import { profileImageFileToDataUrl } from '../../utils/profileImage';
 import {
   fetchMyServicePricesApi,
+  fetchMySakhiProfileApi,
   saveMyServicePricesApi,
+  updateMySakhiAddressApi,
   type SakhiServicePriceOption
 } from '../../services/api';
 
@@ -44,6 +46,16 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
   const [isSavingPrices, setIsSavingPrices] = useState(false);
   const [designLinkError, setDesignLinkError] = useState('');
   const [savingDesignLinkId, setSavingDesignLinkId] = useState<string | null>(null);
+  const [fullHomeAddress, setFullHomeAddress] = useState('');
+  const [addressSaveError, setAddressSaveError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetchMySakhiProfileApi()
+      .then(profile => { if (active) setFullHomeAddress(profile.fullAddress || ''); })
+      .catch(() => { if (active) setAddressSaveError(lang === 'hi' ? 'पूरा पता लोड नहीं हो सका।' : 'Could not load your full address.'); });
+    return () => { active = false; };
+  }, [lang]);
 
   const loadServicePrices = async () => {
     setIsLoadingPrices(true);
@@ -272,9 +284,11 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
     }
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateTailorProfile(tailor.id, {
+    setAddressSaveError('');
+    try {
+      await updateTailorProfile(tailor.id, {
       name: profileName,
       phone: profilePhone,
       village: profileVillage,
@@ -285,8 +299,12 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
       startingPrice: Number(profileStartingPrice),
       skills: profileSkills.split(',').map(s => s.trim()).filter(Boolean),
       avatar: profileAvatar
-    });
-    setShowEditProfileModal(false);
+      });
+      if (fullHomeAddress.trim()) await updateMySakhiAddressApi(fullHomeAddress.trim());
+      setShowEditProfileModal(false);
+    } catch (error) {
+      setAddressSaveError(error instanceof Error ? error.message : 'Could not save your full address.');
+    }
   };
 
   const handleSendQuote = (e: React.FormEvent) => {
@@ -553,18 +571,14 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                       <span>गोपनीयता सुरक्षा (Contact Privacy Protected):</span>
                     </div>
                     <p>
-                      Customer phone number (🔒 XXXXXX{ord.customerPhone.slice(-4)}) & exact handover drop address unlock immediately after you click <strong>Accept Order ✅</strong>.
+                      Customer phone and order details are shared after you accept this request.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-stone-50 p-3 rounded-2xl font-bold text-stone-700">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-stone-50 p-3 rounded-2xl font-bold text-stone-700">
                     <div>
-                      <span className="block text-stone-400 text-[10px] uppercase">Fabric Handover Option</span>
-                      <span>{ord.handoverMethod === 'customer_drop' ? 'Customer Drop at your location' : 'Delivery Runner Pickup'}</span>
-                    </div>
-                    <div>
-                      <span className="block text-[#E91E63] text-[10px] uppercase">📅 Requested Visit Appointment</span>
-                      <span className="text-[#1B4D3E]">{ord.appointmentDate || ord.requiredDate} • {ord.appointmentTimeSlot || 'Morning'}</span>
+                      <span className="block text-stone-400 text-[10px] uppercase">Fabric</span>
+                      <span>Customer-provided</span>
                     </div>
                     <div>
                       <span className="block text-stone-400 text-[10px] uppercase">Required Completion Date</span>
@@ -642,7 +656,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                     <span className="font-bold text-xs text-stone-400">{ord.orderNumber}</span>
                     <h4 className="font-extrabold text-base text-stone-900">{ord.designTitle}</h4>
                     <p className="text-xs text-stone-500">
-                      Customer: <strong>{ord.customerName}</strong> ({ord.customerVillage}) • <a href={`tel:${ord.customerPhone}`} className="text-[#D9534F] underline font-bold">📞 Call Customer</a> • <span className="text-[#1B4D3E] font-extrabold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">📅 Appt: {ord.appointmentDate || ord.requiredDate} ({ord.appointmentTimeSlot || 'Morning'})</span>
+                      Customer: <strong>{ord.customerName}</strong> ({ord.customerVillage}) • <a href={`tel:${ord.customerPhone}`} className="text-[#D9534F] underline font-bold">Call Customer</a> • <span className="text-[#1B4D3E] font-extrabold">Required date: {ord.requiredDate}</span>
                     </p>
                   </div>
                   <div className="text-right">
@@ -1353,6 +1367,23 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                   />
                 </div>
               </div>
+
+              <div>
+                <label htmlFor="editFullHomeAddress" className="block text-stone-700 mb-1">
+                  {lang === 'hi' ? 'पूरा घर का पता (ऑर्डर स्वीकार करने के बाद ही ग्राहक को दिखेगा)' : 'Full home address (shown to a customer only after you accept the order)'}
+                </label>
+                <textarea
+                  id="editFullHomeAddress"
+                  name="editFullHomeAddress"
+                  value={fullHomeAddress}
+                  onChange={event => setFullHomeAddress(event.target.value)}
+                  minLength={5}
+                  maxLength={500}
+                  rows={2}
+                  className="w-full rounded-2xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-900"
+                />
+              </div>
+              {addressSaveError && <p role="alert" className="text-sm font-semibold text-red-700">{addressSaveError}</p>}
 
               <div>
                 <label htmlFor="editProfileSkills" className="block text-stone-700 mb-1">

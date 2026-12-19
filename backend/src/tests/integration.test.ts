@@ -194,16 +194,25 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
   });
 
   test('6 privacy and sensitive response fields', async () => {
+    await SakhiProfile.findByIdAndUpdate(approvedProfile._id, {
+      $set: { fullAddress: '123 Sakhi Lane, Mohanlalganj, Lucknow' }
+    });
     const created = await createOrder();
     await assign(created._id, String(approvedProfile._id));
     const customerGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(customerAToken));
     for (const field of ['commissionPercent', 'commissionAmount', 'sakhiAmount', 'payout']) expect(customerGet.text).not.toContain(field);
+    expect(customerGet.body.data).not.toHaveProperty('sakhiPhone');
+    expect(customerGet.body.data).not.toHaveProperty('sakhiAddress');
     const sakhiGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(sakhiToken));
     for (const field of ['commissionAmount', 'commissionPercent', 'advancePaid']) expect(sakhiGet.text).not.toContain(field);
     const adminGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(adminToken));
     expect(adminGet.status).toBe(200);
     for (const field of ['commissionAmount', 'commissionPercent']) expect(adminGet.text).toContain(field);
     for (const field of ['passwordHash', 'tokenVersion', 'failedLogins', 'lockUntil']) expect(customerGet.text).not.toContain(field);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/accept`).set(auth(sakhiToken))).status).toBe(200);
+    const acceptedOrder = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(customerAToken));
+    expect(acceptedOrder.body.data.sakhiPhone).toBe(sakhi.phone);
+    expect(acceptedOrder.body.data.sakhiAddress).toBe('123 Sakhi Lane, Mohanlalganj, Lucknow');
   });
 
   test('7 payout only once and earnings', async () => {
@@ -760,12 +769,12 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
   }, 15000);
 
   test('pricing model: client cannot supply price fields', async () => {
-    for (const price of [1, -1, 450]) {
+    for (const field of ['price', 'total', 'commissionPercent', 'commissionAmount', 'sakhiAmount']) {
       const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
         serviceId: String(service._id),
         sakhiId: String(approvedProfile._id),
         deliveryPincode: '226301',
-        price,
+        [field]: 450,
         items: [{ quantity: 1 }],
         measurements: { chest: 36 },
         fabricProvidedBy: 'customer',
@@ -816,18 +825,36 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(savedPrice).toBeTruthy();
     await SakhiServicePrice.deleteOne({ _id: savedPrice!._id });
 
-    expect((await request(app).get('/api/v1/orders/quote').query({
+    expect((await request(app).post('/api/v1/orders/quote').send({
       sakhiId: String(anotherProfile._id),
       serviceId: String(service._id),
-      deliveryPincode: '226301'
+      pincode: '226301',
+      quantity: 1
     })).status).toBe(401);
-    const unavailable = await request(app).get('/api/v1/orders/quote').set(auth(customerAToken)).query({
+    const unavailable = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
       sakhiId: String(anotherProfile._id),
       serviceId: String(service._id),
-      deliveryPincode: '226301'
+      pincode: '226301',
+      quantity: 1
     });
     expect(unavailable.status).toBe(400);
     expect(unavailable.body.code).toBe('PRICE_UNAVAILABLE');
+    for (const field of ['price', 'total', 'commissionPercent', 'commissionAmount', 'sakhiAmount']) {
+      const forbidden = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
+        sakhiId: String(anotherProfile._id),
+        serviceId: String(service._id),
+        pincode: '226301',
+        quantity: 1,
+        [field]: 450
+      });
+      expect(forbidden.status).toBe(400);
+    }
+    expect((await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
+      sakhiId: 'not-an-object-id',
+      serviceId: String(service._id),
+      pincode: '226301',
+      quantity: 1
+    })).status).toBe(400);
 
     await SakhiServicePrice.create({
       sakhi: savedPrice!.sakhi,
@@ -974,21 +1001,23 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     await CommissionConfig.deleteMany({});
     await CommissionConfig.create({ percent: 0 });
     try {
-      const quote = await request(app).get('/api/v1/orders/quote').set(auth(customerAToken)).query({
+      const quote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
         sakhiId: String(approvedProfile._id),
         designId: design.id,
-        deliveryPincode: '226301'
+        pincode: '226301',
+        quantity: 1
       });
       expect(quote.status).toBe(200);
       expect(quote.body.data).toMatchObject({
-        serviceId: null,
-        designPrice: 450,
-        pricingRule: 'design-price-overrides-service',
-        totalAmount: 450,
-        commissionPercent: 0,
-        commissionAmount: 0,
-        sakhiAmount: 450
+        unitPrice: 450,
+        quantity: 1,
+        deliveryFee: null,
+        total: 450,
+        estimatedDays: 1
       });
+      for (const field of ['commissionPercent', 'commissionAmount', 'sakhiAmount', 'payout', 'phone', 'address']) {
+        expect(quote.body.data).not.toHaveProperty(field);
+      }
     } finally {
       await CommissionConfig.deleteMany({});
       await CommissionConfig.create({ percent: 0 });
@@ -1016,30 +1045,29 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     await CommissionConfig.deleteMany({});
     await CommissionConfig.create({ percent: 0 });
 
-    const quote = await request(app).get('/api/v1/orders/quote').set(auth(customerAToken)).query({
-      sakhiId: String(approvedProfile._id),
-      designId: design.id,
-      deliveryPincode: '226301'
-    });
-    expect(quote.status).toBe(200);
-    expect(quote.body.data).toMatchObject({
+    const quote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
       sakhiId: String(approvedProfile._id),
       serviceId: String(service._id),
       designId: design.id,
-      stitchingRate: 500,
-      designPrice: 450,
-      pricingRule: 'design-price-overrides-service',
-      designAdjustment: 0,
-      totalAmount: 450,
-      commissionPercent: 0,
-      commissionAmount: 0,
-      sakhiAmount: 450
+      pincode: '226301',
+      quantity: 2
     });
+    expect(quote.status).toBe(200);
+    expect(quote.body.data).toMatchObject({
+      unitPrice: 450,
+      quantity: 2,
+      deliveryFee: null,
+      total: 900,
+      estimatedDays: 1
+    });
+    for (const field of ['commissionPercent', 'commissionAmount', 'sakhiAmount', 'payout', 'phone', 'address']) {
+      expect(quote.body.data).not.toHaveProperty(field);
+    }
 
     const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
       sakhiId: String(approvedProfile._id),
       deliveryPincode: '226301',
-      items: [{ quantity: 1, designId: design.id, title: design.title }],
+      items: [{ quantity: 2, designId: design.id, title: design.title }],
       measurements: { method: 'fabric-drop' },
       fabricProvidedBy: 'customer',
       deadline: new Date(Date.now() + 86400000).toISOString(),
@@ -1050,11 +1078,12 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(String(order!.service)).toBe(String(service._id));
     expect(order!.pricingSource).toBe('sakhi-design-price');
     expect(order!.unitPrice).toBe(450);
-    expect(order!.items[0]).toMatchObject({ unitPrice: 450 });
+    expect(order!.items[0]).toMatchObject({ quantity: 2, unitPrice: 450 });
     expect(order!.designAdjustment).toBe(0);
-    expect(order!.totalAmount).toBe(450);
+    expect(order!.totalAmount).toBe(quote.body.data.total);
+    expect(order!.totalAmount).toBe(900);
     expect(order!.commissionAmount).toBe(0);
-    expect(order!.sakhiAmount).toBe(450);
+    expect(order!.sakhiAmount).toBe(900);
 
     await CommissionConfig.deleteMany({});
     await CommissionConfig.create({ percent: 0 });
@@ -1151,6 +1180,54 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     });
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(response.status).toBeLessThan(500);
+    const invalidQuote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(unapprovedProfile._id),
+      pincode: '226301',
+      quantity: 1
+    });
+    expect(invalidQuote.status).toBeGreaterThanOrEqual(400);
+    expect(invalidQuote.status).toBeLessThan(500);
+
+    await User.updateOne({ _id: sakhi._id }, { $set: { isBlocked: true } });
+    const blockedOrder = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226301',
+      items: [{ quantity: 1 }],
+      measurements: {},
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    });
+    expect(blockedOrder.status).toBe(400);
+    const blockedQuote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      pincode: '226301',
+      quantity: 1
+    });
+    expect(blockedQuote.status).toBe(400);
+    await User.updateOne({ _id: sakhi._id }, { $set: { isBlocked: false } });
+
+    const wrongPincodeOrder = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226302',
+      items: [{ quantity: 1 }],
+      measurements: {},
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    });
+    expect(wrongPincodeOrder.status).toBe(400);
+    const wrongPincodeQuote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      pincode: '226302',
+      quantity: 1
+    });
+    expect(wrongPincodeQuote.status).toBe(400);
   });
 
   test('pricing model: last capacity slot is race-safe', async () => {
@@ -1170,5 +1247,12 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       request(app).post('/api/v1/orders').set(auth(customerAToken)).send(payload)
     ]);
     expect(results.map(result => result.status).sort()).toEqual([201, 409]);
+    const fullCapacityQuote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      pincode: '226301',
+      quantity: 1
+    });
+    expect(fullCapacityQuote.status).toBe(409);
   });
 });

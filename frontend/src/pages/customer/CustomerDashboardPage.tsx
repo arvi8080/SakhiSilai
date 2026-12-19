@@ -327,9 +327,9 @@ export const CustomerDashboardPage: React.FC<CustomerDashboardPageProps> = ({ se
                         )}
                         <div>
                           <h4 className="font-bold text-sm text-stone-900">{ord.designTitle}</h4>
-                          <p className="text-xs text-stone-500">Tailor: <strong>{ord.tailorName}</strong> ({ord.tailorVillage})</p>
+                          <p className="text-xs text-stone-500">Sakhi: <strong>{ord.tailorName}</strong> ({ord.tailorVillage})</p>
                           <span className="mt-2 inline-block rounded-md border border-emerald-100 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-[#1B4D3E]">
-                            📅 Visit Appt: {ord.appointmentDate || ord.requiredDate} • {ord.appointmentTimeSlot || 'Morning'}
+                            Required date: {ord.requiredDate}
                           </span>
                           <span className="font-extrabold text-sm text-[#E91E63] block mt-1">₹{ord.price}</span>
                         </div>

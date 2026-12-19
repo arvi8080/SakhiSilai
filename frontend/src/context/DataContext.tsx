@@ -55,6 +55,91 @@ import {
   hasAccessToken
 } from '../services/api';
 
+function mapServerOrderStatus(status: string): OrderStatus {
+  const statuses: Record<string, OrderStatus> = {
+    placed: 'requested',
+    assigned: 'requested',
+    requested: 'requested',
+    accepted: 'accepted',
+    fabric_received: 'fabric_received',
+    cutting_started: 'cutting_started',
+    stitching: 'stitching',
+    quality_check: 'quality_check',
+    ready: 'ready',
+    delivered: 'ready',
+    completed: 'completed',
+    cancelled: 'cancelled',
+    rejected: 'cancelled'
+  };
+  const mapped = statuses[status];
+  if (!mapped) throw new Error(`Unsupported order status: ${status}`);
+  return mapped;
+}
+
+function mapServerOrder(input: unknown): Order {
+  if (typeof input !== 'object' || input === null) throw new Error('Order response contains an invalid order.');
+  const raw = input as Record<string, unknown>;
+  const status = mapServerOrderStatus(String(raw.status ?? ''));
+  const item = Array.isArray(raw.items) && typeof raw.items[0] === 'object' && raw.items[0] !== null
+    ? raw.items[0] as Record<string, unknown>
+    : undefined;
+  const service = typeof raw.service === 'object' && raw.service !== null
+    ? raw.service as Record<string, unknown>
+    : undefined;
+  const serviceName = typeof service?.name === 'object' && service.name !== null
+    ? (service.name as Record<string, unknown>).en
+    : undefined;
+  if (typeof raw.measurements !== 'object' || raw.measurements === null) {
+    throw new Error('Order response contains invalid measurements.');
+  }
+  if (typeof raw.deadline !== 'string') throw new Error('Order response contains an invalid required date.');
+  const deadline = new Date(raw.deadline);
+  if (!Number.isFinite(deadline.getTime())) throw new Error('Order response contains an invalid required date.');
+  const statusHistory = Array.isArray(raw.statusHistory) ? raw.statusHistory.flatMap(entry => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    const history = entry as Record<string, unknown>;
+    const mappedStatus = mapServerOrderStatus(String(history.status ?? ''));
+    return [{
+      status: mappedStatus,
+      labelEn: mappedStatus,
+      labelHi: mappedStatus,
+      timestamp: String(history.at ?? '')
+    }];
+  }) : [];
+  return {
+    id: String(raw._id ?? raw.id ?? ''),
+    orderNumber: String(raw.orderNumber ?? ''),
+    customerId: String(raw.customer ?? ''),
+    customerName: String(raw.customerName ?? 'Customer'),
+    customerPhone: '',
+    customerVillage: String(raw.customerVillage ?? ''),
+    customerDistrict: '',
+    customerState: '',
+    tailorId: String(raw.sakhi ?? raw.tailorId ?? ''),
+    tailorName: String(raw.sakhiName ?? raw.tailorName ?? 'Sakhi'),
+    tailorVillage: String(raw.sakhiVillage ?? raw.tailorVillage ?? ''),
+    tailorPhone: typeof raw.sakhiPhone === 'string' ? raw.sakhiPhone : '',
+    sakhiPhone: typeof raw.sakhiPhone === 'string' ? raw.sakhiPhone : undefined,
+    sakhiAddress: typeof raw.sakhiAddress === 'string' ? raw.sakhiAddress : undefined,
+    categoryId: String(service?._id ?? raw.service ?? ''),
+    categoryName: String(serviceName ?? item?.title ?? ''),
+    designTitle: String(item?.title ?? 'Stitching'),
+    price: Number(raw.totalAmount ?? 0),
+    advancePaid: Number(raw.advancePaid ?? 0),
+    paymentMethod: 'cod',
+    paymentStatus: 'pending',
+    status,
+    handoverMethod: 'customer_drop',
+    hasDeliveryAvailable: false,
+    measurements: Object.fromEntries(Object.entries(raw.measurements)),
+    specialInstructions: String(raw.notes ?? ''),
+    requiredDate: deadline.toISOString().slice(0, 10),
+    createdAt: String(raw.createdAt ?? ''),
+    updatedAt: String(raw.updatedAt ?? ''),
+    statusHistory
+  };
+}
+
 const normalizeCategories = (categories: ServiceCategory[]): ServiceCategory[] => {
   const merged = new Map(INITIAL_CATEGORIES.map(category => [category.id, category]));
   categories.forEach(category => {
@@ -246,7 +331,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           fetchNotificationsApi()
         ]);
         if (!active) return;
-        setOrders(Array.isArray(ordersData) ? ordersData : []);
+        setOrders(Array.isArray(ordersData) ? ordersData.map(mapServerOrder) : []);
         setCustomRequests(Array.isArray(requestsData) ? requestsData : []);
         setNotifications(Array.isArray(notificationsData) ? notificationsData : []);
 
@@ -320,9 +405,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       measurements: orderData.measurements || '',
       specialInstructions: orderData.specialInstructions || '',
       requiredDate: orderData.requiredDate || '2026-09-15',
-      appointmentDate: orderData.appointmentDate || orderData.requiredDate || new Date(Date.now() + 86400000).toISOString().split('T')[0],
-      appointmentTimeSlot: orderData.appointmentTimeSlot || '',
-      appointmentNotes: orderData.appointmentNotes || '',
       createdAt: now,
       updatedAt: now,
       statusHistory: [
@@ -388,7 +470,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cutting_started: { en: 'Cutting Started', hi: 'कटाई शुरू हुई' },
       stitching: { en: 'Stitching in Progress', hi: 'सिलाई जारी है' },
       quality_check: { en: 'Quality Check Passed', hi: 'गुणवत्ता जाँच पास' },
-      ready: { en: 'Ready for Pickup / Delivery', hi: 'तैयार' },
+      ready: { en: 'Ready', hi: 'तैयार' },
       completed: { en: 'Order Completed', hi: 'ऑर्डर पूरा हुआ' },
       cancelled: { en: 'Order Cancelled', hi: 'ऑर्डर रद्द किया गया' }
     };

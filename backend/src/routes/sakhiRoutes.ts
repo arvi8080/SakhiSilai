@@ -143,6 +143,7 @@ sakhiRouter.patch('/me', requireAuth, requireRole('sakhi', 'tailor'), asyncHandl
     village: z.string().trim().min(1).max(100).optional(),
     district: z.string().trim().min(1).max(100).optional(),
     state: z.string().trim().min(1).max(100).optional(),
+    fullAddress: z.string().trim().min(5).max(500).optional(),
     skills: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
     capacityPerWeek: z.number().int().min(0).max(200).optional()
   }).parse(req.body);

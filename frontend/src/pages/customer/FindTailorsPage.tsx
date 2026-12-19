@@ -1,18 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { filterAndRankTailors } from '../../utils/matching';
 import { imageSource } from '../../utils/imageSource';
+import { fetchSakhisForServiceApi } from '../../services/api';
 import { MapPin, Search, Star, CheckCircle, ArrowRight } from 'lucide-react';
 
 interface FindTailorsPageProps {
-  onSelectTailor: (tailorId: string) => void;
+  onSelectTailor: (tailorId: string, pincode?: string) => void;
   selectedCategoryFilter?: string;
+  selectedPincodeFilter?: string;
 }
 
 export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
   onSelectTailor,
-  selectedCategoryFilter
+  selectedCategoryFilter,
+  selectedPincodeFilter
 }) => {
   const { tailors, categories, selectedState, selectedDistrict, selectedVillage } = useData();
   const { t, lang } = useLanguage();
@@ -21,6 +24,22 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
   const [onlySameVillage, setOnlySameVillage] = useState<boolean>(false);
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [serviceSakhiIds, setServiceSakhiIds] = useState<string[] | null>(null);
+  const [pincode, setPincode] = useState(selectedPincodeFilter || '');
+  const activePincode = pincode || selectedPincodeFilter || '';
+
+  useEffect(() => {
+    const serviceId = selectedCategoryFilter || (category !== 'all' ? category : '');
+    if (!/^\d{6}$/.test(activePincode) || !/^[a-f0-9]{24}$/i.test(serviceId)) {
+      setServiceSakhiIds(null);
+      return;
+    }
+    let active = true;
+    fetchSakhisForServiceApi(serviceId, activePincode)
+      .then(ids => { if (active) setServiceSakhiIds(ids); })
+      .catch(() => { if (active) setServiceSakhiIds([]); });
+    return () => { active = false; };
+  }, [activePincode, category, selectedCategoryFilter]);
 
   const filteredTailors = filterAndRankTailors(tailors, {
     userState: selectedState,
@@ -29,6 +48,7 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
     selectedCategory: category !== 'all' ? category : undefined,
     onlyAvailable
   }).filter(res => {
+    if (serviceSakhiIds && !serviceSakhiIds.includes(res.tailor.id)) return false;
     if (onlySameVillage && res.matchTier !== 'same_village') return false;
     if (searchQuery.trim() !== '') {
       const q = searchQuery.toLowerCase();
@@ -76,6 +96,19 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
       {/* FILTER BAR */}
       <div className="bg-white rounded-2xl p-4 sm:p-5 border border-stone-200 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row gap-3">
+          <div className="sm:w-44">
+            <label htmlFor="sakhiListPincode" className="sr-only">Pincode</label>
+            <input
+              id="sakhiListPincode"
+              inputMode="numeric"
+              autoComplete="postal-code"
+              maxLength={6}
+              placeholder="Pincode"
+              value={pincode}
+              onChange={event => setPincode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-xs font-medium"
+            />
+          </div>
           {/* Search Box */}
           <div className="relative flex-1">
             <label htmlFor="tailorSearchQuery" className="sr-only">Search Tailors</label>
@@ -256,7 +289,7 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
 
                 <div className="p-4 bg-stone-50 border-t border-stone-100 flex items-center justify-between">
                   <button
-                    onClick={() => onSelectTailor(tProfile.id)}
+                    onClick={() => onSelectTailor(tProfile.id, activePincode)}
                     className="px-4 py-2.5 bg-[#D9534F] hover:bg-[#C93B37] text-white text-xs font-bold rounded-xl shadow-md transition flex items-center gap-1"
                   >
                     <span>View Profile & Book</span>

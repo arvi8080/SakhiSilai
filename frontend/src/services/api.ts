@@ -22,6 +22,34 @@ const getHealthUrl = () => {
 };
 
 export const API_BASE_URL = getBaseUrl();
+
+export const BOOKING_API_ENDPOINTS = {
+  sakhiServices: {
+    method: 'GET',
+    mount: '/api/v1/sakhis',
+    route: '/:id/services',
+    url: (sakhiId: string) => `${API_BASE_URL}/sakhis/${encodeURIComponent(sakhiId)}/services`
+  },
+  sakhisForService: {
+    method: 'GET',
+    mount: '/api/v1/services',
+    route: '/:id/sakhis',
+    url: (serviceId: string, pincode: string) =>
+      `${API_BASE_URL}/services/${encodeURIComponent(serviceId)}/sakhis?pincode=${encodeURIComponent(pincode)}`
+  },
+  quote: {
+    method: 'POST',
+    mount: '/api/v1/orders',
+    route: '/quote',
+    url: () => `${API_BASE_URL}/orders/quote`
+  },
+  createOrder: {
+    method: 'POST',
+    mount: '/api/v1/orders',
+    route: '/',
+    url: () => `${API_BASE_URL}/orders`
+  }
+} as const;
 let inMemoryAccessToken = '';
 let accessTokenRefresh: Promise<string | null> | null = null;
 
@@ -134,6 +162,27 @@ export async function fetchMyTailorProfileApi(): Promise<TailorProfile> {
   return result.data as TailorProfile;
 }
 
+export async function fetchMySakhiProfileApi(): Promise<{ fullAddress?: string }> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/sakhis/me`, { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Could not load your Sakhi profile');
+  }
+  return { fullAddress: typeof result.data.fullAddress === 'string' ? result.data.fullAddress : '' };
+}
+
+export async function updateMySakhiAddressApi(fullAddress: string): Promise<void> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/sakhis/me`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fullAddress })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success) {
+    throw new Error(result.message || 'Could not update your Sakhi address');
+  }
+}
+
 export async function updateUserAvatarApi(avatar: string): Promise<User> {
   const res = await authenticatedFetch(`${API_BASE_URL}/auth/profile/avatar`, {
     method: 'PATCH',
@@ -188,18 +237,11 @@ export interface AdminServiceCatalogItem {
 export type AdminServiceCatalogInput = Omit<AdminServiceCatalogItem, 'id'>;
 
 export interface OrderPriceQuote {
-  sakhiId: string;
-  serviceId: string | null;
-  serviceName: string;
-  designId: string | null;
-  stitchingRate: number;
-  designPrice: number | null;
-  pricingRule: 'sakhi-service-rate' | 'design-price-overrides-service';
-  designAdjustment: number;
-  totalAmount: number;
-  commissionPercent: number;
-  commissionAmount: number;
-  sakhiAmount: number;
+  unitPrice: number;
+  quantity: number;
+  deliveryFee: number | null;
+  total: number;
+  estimatedDays: number;
 }
 
 export async function fetchOrderableServicesApi(): Promise<OrderableService[]> {
@@ -241,7 +283,7 @@ function mapOrderableService(item: Record<string, unknown>): OrderableService {
 }
 
 export async function fetchSakhiServicesApi(sakhiId: string): Promise<OrderableService[]> {
-  const res = await fetch(`${API_BASE_URL}/sakhis/${encodeURIComponent(sakhiId)}/services`, { cache: 'no-store' });
+  const res = await fetch(BOOKING_API_ENDPOINTS.sakhiServices.url(sakhiId), { cache: 'no-store' });
   const result = await res.json();
   if (!res.ok || !result.success || !Array.isArray(result.data)) {
     throw new Error(result.message || 'Could not load this Sakhi’s active stitching services');
@@ -253,6 +295,15 @@ export async function fetchSakhiServicesApi(sakhiId: string): Promise<OrderableS
     }
     return service;
   });
+}
+
+export async function fetchSakhisForServiceApi(serviceId: string, pincode: string): Promise<string[]> {
+  const res = await fetch(BOOKING_API_ENDPOINTS.sakhisForService.url(serviceId, pincode), { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Could not load Sakhis for this service and pincode');
+  }
+  return result.data.map((item: Record<string, unknown>) => String(item.sakhiId));
 }
 
 export async function fetchMyServicePricesApi(): Promise<SakhiServicePriceOption[]> {
@@ -346,53 +397,43 @@ export async function saveAdminServiceCatalogApi(
 
 export async function fetchOrderQuoteApi(input: {
   sakhiId: string;
-  deliveryPincode: string;
+  pincode: string;
   serviceId?: string;
   designId?: string;
-  quantity?: number;
+  quantity: number;
+  signal?: AbortSignal;
 }): Promise<OrderPriceQuote> {
-  const params = new URLSearchParams({
+  const body = {
     sakhiId: input.sakhiId,
-    deliveryPincode: input.deliveryPincode,
-    quantity: String(input.quantity ?? 1)
+    pincode: input.pincode,
+    quantity: input.quantity,
+    ...(input.serviceId ? { serviceId: input.serviceId } : {}),
+    ...(input.designId ? { designId: input.designId } : {})
+  };
+  const res = await authenticatedFetch(BOOKING_API_ENDPOINTS.quote.url(), {
+    method: BOOKING_API_ENDPOINTS.quote.method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: input.signal
   });
-  if (input.serviceId) params.set('serviceId', input.serviceId);
-  if (input.designId) params.set('designId', input.designId);
-  const res = await authenticatedFetch(`${API_BASE_URL}/orders/quote?${params.toString()}`);
   const result = await res.json();
   if (!res.ok || !result.success || !result.data) {
     throw new Error(result.message || 'Price unavailable for this tailor and selection');
   }
   const quote = result.data as Record<string, unknown>;
   const mapped: OrderPriceQuote = {
-    sakhiId: String(quote.sakhiId ?? ''),
-    serviceId: quote.serviceId === null ? null : String(quote.serviceId ?? ''),
-    serviceName: String(quote.serviceName ?? ''),
-    designId: quote.designId === null ? null : String(quote.designId ?? ''),
-    stitchingRate: Number(quote.stitchingRate),
-    designPrice: quote.designPrice === null || quote.designPrice === undefined ? null : Number(quote.designPrice),
-    pricingRule: String(quote.pricingRule) as OrderPriceQuote['pricingRule'],
-    designAdjustment: Number(quote.designAdjustment),
-    totalAmount: Number(quote.totalAmount),
-    commissionPercent: Number(quote.commissionPercent),
-    commissionAmount: Number(quote.commissionAmount),
-    sakhiAmount: Number(quote.sakhiAmount)
+    unitPrice: Number(quote.unitPrice),
+    quantity: Number(quote.quantity),
+    deliveryFee: quote.deliveryFee === null ? null : Number(quote.deliveryFee),
+    total: Number(quote.total),
+    estimatedDays: Number(quote.estimatedDays)
   };
   if (
-    !/^[a-f0-9]{24}$/i.test(mapped.sakhiId)
-    || mapped.sakhiId !== input.sakhiId
-    || !mapped.serviceName
-    || (mapped.serviceId !== null && !/^[a-f0-9]{24}$/i.test(mapped.serviceId))
-    || Boolean(input.serviceId && mapped.serviceId !== input.serviceId)
-    || mapped.designId !== (input.designId ?? null)
-    || !Number.isFinite(mapped.stitchingRate) || mapped.stitchingRate <= 0
-    || (mapped.designPrice !== null && (!Number.isFinite(mapped.designPrice) || mapped.designPrice <= 0))
-    || !['sakhi-service-rate', 'design-price-overrides-service'].includes(mapped.pricingRule)
-    || !Number.isFinite(mapped.designAdjustment) || mapped.designAdjustment < 0
-    || !Number.isFinite(mapped.totalAmount) || mapped.totalAmount <= 0
-    || !Number.isFinite(mapped.commissionPercent) || mapped.commissionPercent < 0 || mapped.commissionPercent > 100
-    || !Number.isFinite(mapped.commissionAmount) || mapped.commissionAmount < 0
-    || !Number.isFinite(mapped.sakhiAmount) || mapped.sakhiAmount < 0
+    !Number.isFinite(mapped.unitPrice) || mapped.unitPrice <= 0
+    || mapped.quantity !== input.quantity
+    || (mapped.deliveryFee !== null && (!Number.isFinite(mapped.deliveryFee) || mapped.deliveryFee < 0))
+    || !Number.isFinite(mapped.total) || mapped.total !== mapped.unitPrice * mapped.quantity + (mapped.deliveryFee ?? 0)
+    || !Number.isInteger(mapped.estimatedDays) || mapped.estimatedDays < 1
   ) {
     throw new Error('Price unavailable: the server returned an invalid price quote');
   }
@@ -531,8 +572,8 @@ export async function fetchOrdersApi(customerId?: string, tailorId?: string) {
 }
 
 export async function createApiOrder(orderData: OrderPlacementInput, idempotencyKey: string) {
-  const res = await authenticatedFetch(`${API_BASE_URL}/orders`, {
-    method: 'POST',
+  const res = await authenticatedFetch(BOOKING_API_ENDPOINTS.createOrder.url(), {
+    method: BOOKING_API_ENDPOINTS.createOrder.method,
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(orderData)
   });

@@ -2,19 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { useLanguage } from '../../context/LanguageContext';
 import type { OrderStatus } from '../../types';
-import { PaymentModal } from '../../components/PaymentModal';
 import confetti from 'canvas-confetti';
 import {
   Clock,
   CheckCircle,
-  Phone,
   MapPin,
   Star,
   ArrowLeft,
   Sparkles,
-  QrCode,
-  Lock,
-  Calendar
+  Lock
 } from 'lucide-react';
 
 interface OrderTrackingPageProps {
@@ -23,26 +19,24 @@ interface OrderTrackingPageProps {
 }
 
 export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, setActiveTab }) => {
-  const { orders, tailors, addReview } = useData();
+  const { orders, addReview } = useData();
   const { t, lang } = useLanguage();
 
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
-  const [showPayModal, setShowPayModal] = useState(false);
 
   const order = orders.find(o => o.id === orderId) || orders[0];
-  const tailor = tailors.find(t => t.id === order.tailorId);
-  const balanceDue = order.price - (order.advancePaid || 0);
+  const contactUnlocked = ['accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'completed'].includes(order.status);
 
   const steps: { status: OrderStatus; labelEn: string; labelHi: string }[] = [
     { status: 'requested', labelEn: 'Order Requested', labelHi: 'ऑर्डर भेजा गया' },
-    { status: 'accepted', labelEn: 'Tailor Accepted', labelHi: 'दर्जी ने स्वीकार किया' },
+    { status: 'accepted', labelEn: 'Sakhi Accepted', labelHi: 'सखी ने स्वीकार किया' },
     { status: 'fabric_received', labelEn: 'Fabric Received', labelHi: 'कपड़ा प्राप्त हुआ' },
     { status: 'cutting_started', labelEn: 'Cutting Started', labelHi: 'कटाई शुरू हुई' },
     { status: 'stitching', labelEn: 'Stitching in Progress', labelHi: 'सिलाई जारी है' },
     { status: 'quality_check', labelEn: 'Quality Check Passed', labelHi: 'गुणवत्ता जाँच पास' },
-    { status: 'ready', labelEn: 'Ready for Pickup / Delivery', labelHi: 'तैयार' },
+    { status: 'ready', labelEn: 'Ready', labelHi: 'तैयार' },
     { status: 'completed', labelEn: 'Order Completed', labelHi: 'ऑर्डर पूरा हुआ' }
   ];
 
@@ -88,29 +82,13 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-white mt-1">{order.designTitle}</h1>
-            <p className="text-xs text-stone-300">Stitching by: <strong>{order.tailorName}</strong> ({order.tailorVillage})</p>
+            <p className="text-xs text-stone-300">Stitching by Sakhi: <strong>{order.tailorName}</strong> ({order.tailorVillage})</p>
           </div>
 
           <div className="bg-white/10 backdrop-blur-md p-3.5 rounded-2xl border border-white/15 text-right flex flex-col items-end gap-1 w-full sm:w-auto">
-            <span className="text-[10px] text-stone-300 block font-bold uppercase">Price & Payment</span>
+            <span className="text-[10px] text-stone-300 block font-bold uppercase">Order total</span>
             <span className="font-extrabold text-xl text-amber-400">Total: ₹{order.price}</span>
-            <span className="text-[10px] text-emerald-300 uppercase font-bold">
-              {order.paymentStatus === 'fully_paid'
-                ? '✅ Fully Paid'
-                : order.paymentStatus === 'advance_paid'
-                ? `⚡ Advance ₹${order.advancePaid} Paid (Due ₹${balanceDue})`
-                : `💵 Cash / Due: ₹${order.price}`}
-            </span>
-
-            {order.paymentStatus !== 'fully_paid' && (
-              <button
-                onClick={() => setShowPayModal(true)}
-                className="mt-1 px-3 py-1 bg-amber-400 hover:bg-amber-300 text-stone-900 font-extrabold text-[11px] rounded-xl flex items-center gap-1 shadow transition"
-              >
-                <QrCode className="w-3.5 h-3.5" />
-                <span>Pay Balance Online (UPI)</span>
-              </button>
-            )}
+            <span className="max-w-56 text-left text-[10px] text-stone-300">{t('bookingPaymentNote')}</span>
           </div>
         </div>
       </div>
@@ -174,52 +152,8 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
         </div>
       </div>
 
-      {/* APPOINTMENT & VISIT DETAILS CARD */}
-      <div className="bg-white rounded-3xl border border-stone-200 shadow-md p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="font-extrabold text-base text-stone-900 flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-[#E91E63]" />
-            <span>📅 Appointment & Visit Schedule (अपॉइंटमेंट विवरण)</span>
-          </h3>
-
-          {order.status === 'requested' ? (
-            <span className="bg-amber-100 text-amber-900 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase flex items-center gap-1">
-              <Clock className="w-3 h-3 text-amber-700" />
-              <span>Pending Tailor Confirmation</span>
-            </span>
-          ) : (
-            <span className="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase flex items-center gap-1">
-              <CheckCircle className="w-3 h-3 text-emerald-600" />
-              <span>✅ Appointment Confirmed</span>
-            </span>
-          )}
-        </div>
-
-        <div className="bg-linear-to-r from-stone-50 to-pink-50/50 p-4 rounded-2xl border border-pink-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <span className="text-[10px] font-extrabold text-[#E91E63] uppercase tracking-wider block">
-              Scheduled Appointment Date & Slot
-            </span>
-            <div className="text-sm font-black text-stone-900 flex items-center gap-2">
-              <span>📅 {order.appointmentDate || order.requiredDate}</span>
-              <span className="text-stone-400">•</span>
-              <span className="text-[#1B4D3E]">⏰ {order.appointmentTimeSlot || 'Morning (10:00 AM - 01:00 PM)'}</span>
-            </div>
-            <p className="text-xs text-stone-500 font-medium">
-              Visit Location: <strong>{order.tailorName}</strong>'s Home ({order.tailorVillage} Village)
-            </p>
-          </div>
-
-          {order.status !== 'requested' && (
-            <a
-              href={`tel:${order.tailorPhone}`}
-              className="px-4 py-2.5 bg-[#1B4D3E] hover:bg-[#133A2E] text-white font-extrabold text-xs rounded-xl shadow flex items-center gap-1.5 transition shrink-0"
-            >
-              <Phone className="w-4 h-4 text-amber-300" />
-              <span>Call Tailor for Appointment</span>
-            </a>
-          )}
-        </div>
+      <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
+        <h3 className="font-extrabold text-stone-900">{t('bookingRequiredDate')}: {order.requiredDate}</h3>
       </div>
 
       {/* FABRIC HANDOVER & PRIVACY CONTACT DETAILS CARD */}
@@ -230,10 +164,10 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
             <span>Fabric Handover & Contact Information</span>
           </h3>
 
-          {order.status === 'requested' ? (
+          {!contactUnlocked ? (
             <span className="bg-amber-100 text-amber-900 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase flex items-center gap-1">
               <Lock className="w-3 h-3 text-amber-700" />
-              <span>Tailor Reviewing Request</span>
+              <span>Sakhi reviewing request</span>
             </span>
           ) : (
             <span className="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase flex items-center gap-1">
@@ -243,56 +177,33 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
           )}
         </div>
 
-        {order.status === 'requested' ? (
-          /* LOCKED PRIVACY BOX UNTIL TAILOR ACCEPTS */
+        {!contactUnlocked ? (
+          /* Contact details remain hidden until the Sakhi accepts. */
           <div className="bg-amber-50/80 p-5 rounded-2xl border border-amber-200 text-xs space-y-3 text-amber-950">
             <div className="flex items-center gap-2 font-black text-amber-900 text-sm">
               <Lock className="w-4 h-4 text-amber-600" />
-              <span>सत्यापित सुरक्षा गोपनीयता (Contact & Location Privacy Protected)</span>
+              <span>Contact and location details are private</span>
             </div>
             <p className="font-medium text-amber-900 leading-relaxed">
-              Customer & Tailor phone numbers and exact handover pickup locations are kept private until the tailor reviews & accepts your order booking.
+              The Sakhi's contact details are shared only after she accepts your order.
             </p>
             <div className="bg-white p-3 rounded-xl border border-amber-200 font-bold space-y-1 text-stone-700">
-              <p><strong>Tailor Name:</strong> {order.tailorName}</p>
-              <p><strong>Phone Number:</strong> <span className="text-stone-400 font-mono">🔒 XXXXXX{order.tailorPhone.slice(-4)} (Hidden until tailor accepts)</span></p>
-              <p><strong>Handover Location:</strong> Approximate Area — {order.tailorVillage} Village (Exact drop location unlocks after acceptance)</p>
+              <p><strong>Sakhi:</strong> {order.tailorName}</p>
+              <p><strong>Village:</strong> {order.tailorVillage}</p>
             </div>
             <div className="inline-flex items-center gap-2 bg-stone-200 text-stone-600 font-bold text-xs px-4 py-2.5 rounded-xl cursor-not-allowed">
               <Lock className="w-4 h-4" />
-              <span>Call Unlocks After Tailor Acceptance</span>
+              <span>Contact details are shared after Sakhi acceptance</span>
             </div>
           </div>
         ) : (
-          /* UNLOCKED DETAILS AFTER TAILOR ACCEPTS */
           <div className="space-y-4">
-            {order.handoverMethod === 'customer_drop' ? (
-              <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 text-xs space-y-2 text-stone-800">
-                <p className="font-bold text-emerald-900 text-sm">Direct Village Handover Instructions:</p>
-                <p>Please deliver your fabric & sample measurements to the tailor at:</p>
-                <div className="bg-white p-3.5 rounded-xl border border-emerald-300 font-bold space-y-1">
-                  <p><strong>Tailor Name:</strong> {order.tailorName}</p>
-                  <p><strong>Phone:</strong> <a href={`tel:${order.tailorPhone}`} className="text-emerald-700 underline">{order.tailorPhone}</a></p>
-                  <p><strong>Unlocked Pickup / Drop Address:</strong> {tailor?.addressApprox || order.tailorVillage}</p>
-                </div>
-                <p className="text-[11px] text-stone-600 italic">
-                  Tip: Call {order.tailorName.split(' ')[0]} before dropping off the fabric!
-                </p>
-              </div>
-            ) : (
-              <div className="bg-amber-50 p-4 rounded-2xl border border-amber-200 text-xs space-y-2 text-stone-800">
-                <p className="font-bold text-amber-900 text-sm">Doorstep Pickup Scheduled:</p>
-                <p>Our Sakhi Runner will arrive at your location in {order.customerVillage} to collect fabric.</p>
-              </div>
-            )}
-
-            <a
-              href={`tel:${order.tailorPhone}`}
-              className="inline-flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow transition"
-            >
-              <Phone className="w-4 h-4" />
-              <span>Call Tailor ({order.tailorName})</span>
-            </a>
+            <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm">
+              <p className="font-bold text-emerald-900">Sakhi contact details</p>
+              {order.sakhiPhone && <p>Phone: <a href={`tel:${order.sakhiPhone}`} className="underline">{order.sakhiPhone}</a></p>}
+              {order.sakhiAddress && <p>Address: {order.sakhiAddress}</p>}
+              {!order.sakhiPhone && !order.sakhiAddress && <p>Contact details are not available for this order.</p>}
+            </div>
           </div>
         )}
       </div>
@@ -302,7 +213,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
         <div className="bg-white rounded-3xl border border-amber-200 shadow-lg p-6 space-y-4 bg-gradient-to-br from-white to-amber-50/40">
           <div className="flex items-center gap-2 text-amber-600">
             <Sparkles className="w-5 h-5 fill-amber-400" />
-            <h3 className="font-bold text-lg text-stone-900">Rate & Review Your Tailor</h3>
+            <h3 className="font-bold text-lg text-stone-900">Rate & Review Your Sakhi</h3>
           </div>
 
           {reviewSubmitted || order.rating ? (
@@ -352,19 +263,6 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
         </div>
       )}
 
-      {/* PAYMENT MODAL FOR BALANCE PAYMENT */}
-      <PaymentModal
-        isOpen={showPayModal}
-        onClose={() => setShowPayModal(false)}
-        orderId={order.id}
-        orderNumber={order.orderNumber}
-        amount={balanceDue > 0 ? balanceDue : order.price}
-        tailorName={order.tailorName}
-        initialMethod="upi"
-        onPaymentSuccess={() => {
-          setShowPayModal(false);
-        }}
-      />
     </div>
   );
 };

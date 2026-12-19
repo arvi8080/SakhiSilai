@@ -91,12 +91,12 @@ function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
     id: String(profile._id),
     userId: String((profile.user as ProfileUser & { _id?: unknown })._id || ''),
     name: profile.user.name,
-    phone: profile.user.phone || '',
+    phone: '',
     avatar: profile.user.avatar || '',
     state: profile.state,
     district: profile.district,
     village: profile.village,
-    addressApprox: profile.areaLabel || '',
+    addressApprox: profile.village,
     bio: profile.bio || '',
     experienceYears: Number(profile.experienceYears) || 0,
     rating: Number(profile.rating) || 0,
@@ -118,7 +118,7 @@ function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
 
 // GET /api/tailors
 tailorRouter.get('/', (_req: Request, res: Response) => {
-  const tailors = db.tailors;
+  const tailors = db.tailors.map(tailor => ({ ...tailor, phone: '', addressApprox: tailor.village, addressFull: undefined }));
   res.json({ success: true, count: tailors.length, data: tailors });
 });
 
@@ -131,7 +131,7 @@ tailorRouter.get('/me', requireAuth, requireRole('tailor'), (req: Request, res: 
     return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
   }
 
-  res.json({ success: true, data: tailor });
+  res.json({ success: true, data: { ...tailor, phone: '', addressApprox: tailor.village, addressFull: undefined } });
 });
 
 // GET /api/tailors/nearby
@@ -196,7 +196,7 @@ tailorRouter.get('/:id', (req: Request, res: Response) => {
   if (!tailor) {
     return res.status(404).json({ success: false, message: 'Tailor profile not found' });
   }
-  res.json({ success: true, data: tailor });
+  res.json({ success: true, data: { ...tailor, phone: '', addressApprox: tailor.village, addressFull: undefined } });
 });
 
 // PATCH /api/tailors/:id

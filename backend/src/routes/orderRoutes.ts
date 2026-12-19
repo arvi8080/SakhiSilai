@@ -12,6 +12,7 @@ import { getCommissionPercent } from '../services/commissionService.js';
 import { writeAudit } from '../services/auditService.js';
 import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
 import { TailorDesign } from '../models/TailorDesign.js';
+import { rateLimit } from '../middleware/rateLimit.js';
 
 export const orderRouter = Router();
 
@@ -34,7 +35,7 @@ const createOrderSchema = z.object({
   measurements: z.record(z.string(), z.unknown()),
   fabricProvidedBy: z.enum(['customer', 'sakhi']),
   referenceImages: z.array(z.string().url()).max(5).optional().default([]),
-  deadline: z.string().datetime(),
+  deadline: z.string().datetime().refine(value => Date.parse(value) > Date.now(), 'Required date must be in the future.'),
   deliveryAddress: z.string().trim().min(5).max(500),
   notes: z.string().trim().max(2000).optional()
 }).strict().refine(input => Boolean(input.serviceId) || input.items.every(item => Boolean(item.designId)), {
@@ -45,8 +46,8 @@ const quoteSchema = z.object({
   serviceId: objectId.optional(),
   sakhiId: objectId,
   designId: z.string().trim().min(1).max(100).optional(),
-  deliveryPincode: z.string().regex(/^\d{6}$/),
-  quantity: z.coerce.number().int().min(1).max(100).default(1)
+  pincode: z.string().regex(/^\d{6}$/),
+  quantity: z.number().int().min(1).max(100)
 }).strict().refine(input => Boolean(input.serviceId) || Boolean(input.designId), {
   message: 'A service or a selected design is required to calculate the order price.',
   path: ['serviceId']
@@ -60,13 +61,27 @@ function safeRole(role: string): OrderRole {
   return role === 'admin' ? 'admin' : role === 'sakhi' || role === 'tailor' ? 'sakhi' : 'customer';
 }
 
-function visibleOrder(order: any, role: string) {
+async function visibleOrder(order: any, role: string) {
   const value = typeof order?.toObject === 'function' ? order.toObject() : JSON.parse(JSON.stringify(order));
   if (role === 'customer') {
     delete value.commissionPercent;
     delete value.commissionAmount;
     delete value.sakhiAmount;
     delete value.payout;
+    delete value.sakhiPhone;
+    delete value.sakhiAddress;
+    if (value.sakhi) {
+      const profile = await SakhiProfile.findById(value.sakhi).select('user fullAddress village').lean();
+      if (profile) {
+        const user = await User.findById(profile.user).select('name phone').lean();
+        if (user?.name) value.sakhiName = user.name;
+        if (profile.village) value.sakhiVillage = profile.village;
+        if (['accepted', 'stitching', 'ready', 'delivered', 'completed'].includes(value.status)) {
+          if (user?.phone) value.sakhiPhone = user.phone;
+          if (profile.fullAddress) value.sakhiAddress = profile.fullAddress;
+        }
+      }
+    }
   }
   if (role === 'sakhi' || role === 'tailor') {
     delete value.commissionPercent;
@@ -206,9 +221,6 @@ async function calculateOrderPricing(input: {
     throw new OrderPricingError('A valid order price is unavailable.', 400, 'PRICE_UNAVAILABLE');
   }
 
-  const designPrice = firstDesign ? Number(firstDesign.price) : null;
-  const designAdjustment = 0;
-
   const commissionPercent = await getCommissionPercent();
   const commissionAmount = Math.round((totalAmount * commissionPercent / 100 + Number.EPSILON) * 100) / 100;
   const sakhiAmount = Math.round((totalAmount - commissionAmount) * 100) / 100;
@@ -217,11 +229,10 @@ async function calculateOrderPricing(input: {
     profile,
     service,
     sakhiPrice,
-    serviceName: service?.name?.en || firstDesign?.categoryName || '',
-    stitchingRate,
-    designPrice,
-    pricingRule: designPrice !== null ? 'design-price-overrides-service' : 'sakhi-service-rate',
-    designAdjustment,
+    unitPrice: pricedItems[0].unitPrice,
+    quantity: pricedItems.reduce((sum, item) => sum + item.quantity, 0),
+    deliveryFee: null as number | null,
+    estimatedDays: Number(firstDesign?.estDays ?? service?.estimatedDays),
     items: pricedItems,
     totalAmount,
     commissionPercent,
@@ -285,33 +296,28 @@ async function transitionOwned(req: any, res: any, target: OrderStatus, note?: s
     ip: req.ip,
     meta: { from: order.statusHistory.length > 1 ? order.statusHistory.at(-2)?.status : undefined, to: target }
   });
-  res.json({ success: true, data: updated });
+  res.json({ success: true, data: await visibleOrder(updated, auth.role) });
 }
 
-orderRouter.get('/quote', requireRole('customer'), asyncHandler(async (req, res) => {
-  const input = quoteSchema.parse(req.query);
+const quoteRateLimit = rateLimit(60, 60_000);
+
+orderRouter.post('/quote', quoteRateLimit, requireRole('customer'), asyncHandler(async (req, res) => {
+  const input = quoteSchema.parse(req.body);
   try {
     const pricing = await calculateOrderPricing({
       serviceId: input.serviceId,
       sakhiId: input.sakhiId,
-      deliveryPincode: input.deliveryPincode,
+      deliveryPincode: input.pincode,
       items: [{ quantity: input.quantity, designId: input.designId }]
     });
     res.json({
       success: true,
       data: {
-        sakhiId: String(pricing.profile._id),
-        serviceId: pricing.service ? String(pricing.service._id) : null,
-        serviceName: pricing.serviceName,
-        designId: input.designId ?? null,
-        stitchingRate: pricing.stitchingRate,
-        designPrice: pricing.designPrice,
-        pricingRule: pricing.pricingRule,
-        designAdjustment: pricing.designAdjustment,
-        totalAmount: pricing.totalAmount,
-        commissionPercent: pricing.commissionPercent,
-        commissionAmount: pricing.commissionAmount,
-        sakhiAmount: pricing.sakhiAmount
+        unitPrice: pricing.unitPrice,
+        quantity: pricing.quantity,
+        deliveryFee: pricing.deliveryFee,
+        total: pricing.totalAmount,
+        estimatedDays: pricing.estimatedDays
       }
     });
   } catch (error) {
@@ -376,9 +382,11 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
     sakhi: profile._id,
     service: pricing.service?._id ?? null,
     deliveryPincode: input.deliveryPincode,
-    unitPrice: pricing.items[0]?.unitPrice ?? pricing.stitchingRate,
-    designAdjustment: pricing.designAdjustment,
-    pricingSource: pricing.designPrice !== null ? 'sakhi-design-price' : 'sakhi-service-price',
+    unitPrice: pricing.unitPrice,
+    deliveryFee: pricing.deliveryFee ?? 0,
+    estimatedDays: pricing.estimatedDays,
+    designAdjustment: 0,
+    pricingSource: pricing.items.some(item => Boolean(item.designId)) ? 'sakhi-design-price' : 'sakhi-service-price',
     sakhiServicePrice: pricing.sakhiPrice?._id,
     items: pricing.items,
     measurements: input.measurements,
@@ -400,7 +408,7 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
   });
 
   await writeAudit({ actor: auth.userId, action: 'order.create', entity: 'Order', entityId: String(order._id), ip: req.ip, meta: { serviceId: input.serviceId ?? null, totalAmount: pricing.totalAmount } });
-  res.status(201).json({ success: true, data: visibleOrder(order, auth.role) });
+  res.status(201).json({ success: true, data: await visibleOrder(order, auth.role) });
 }));
 
 orderRouter.get('/', asyncHandler(async (req, res) => {
@@ -422,7 +430,7 @@ orderRouter.get('/', asyncHandler(async (req, res) => {
     Order.find(filter).populate('service', 'name basePrice category estimatedDays').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     Order.countDocuments(filter)
   ]);
-  res.json({ success: true, data: items.map(item => visibleOrder(item, auth.role)), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  res.json({ success: true, data: await Promise.all(items.map(item => visibleOrder(item, auth.role))), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 }));
 
 orderRouter.get('/offered', requireRole('sakhi', 'tailor'), asyncHandler(async (req, res) => {
@@ -454,7 +462,7 @@ orderRouter.get('/:id', asyncHandler(async (req, res) => {
       }
     }
   }
-  res.json({ success: true, data: visibleOrder(order, auth.role) });
+  res.json({ success: true, data: await visibleOrder(order, auth.role) });
 }));
 
 orderRouter.patch('/:id/cancel', requireRole('customer', 'admin'), asyncHandler(async (req, res) => {
@@ -477,7 +485,7 @@ orderRouter.patch('/:id/cancel', requireRole('customer', 'admin'), asyncHandler(
   order.statusHistory.push({ status: 'cancelled', changedBy: new mongoose.Types.ObjectId(auth.userId), at: new Date(), note: input.note } as any);
   await order.save();
   await writeAudit({ actor: auth.userId, action: 'order.cancel', entity: 'Order', entityId: String(order._id), ip: req.ip });
-  res.json({ success: true, data: visibleOrder(order, auth.role) });
+  res.json({ success: true, data: await visibleOrder(order, auth.role) });
 }));
 
 orderRouter.patch('/:id/assign', requireRole('admin'), asyncHandler(async (req, res) => {
