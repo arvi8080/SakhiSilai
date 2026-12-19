@@ -2,7 +2,7 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import { validateEnv } from './config/env.js';
 import { createApp } from './app.js';
-import { connectMongo } from './data/mongo.js';
+import { initMongoDatabase } from './data/db.js';
 import { logger } from './config/logger.js';
 import { bootstrapInitialAdmin } from './services/adminBootstrapService.js';
 
@@ -10,7 +10,7 @@ dotenv.config();
 
 async function startServer() {
   const env = validateEnv();
-  await connectMongo();
+  await initMongoDatabase();
   const adminBootstrapResult = await bootstrapInitialAdmin(
     env.ADMIN_NAME && env.ADMIN_EMAIL && env.ADMIN_PASSWORD
       ? { name: env.ADMIN_NAME, email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD }

@@ -1,11 +1,69 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
+import { z } from 'zod';
 import { db } from '../data/db.js';
 import { computeHyperlocalMatches } from '../services/matchingService.js';
-import { AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth.js';
+import { AuthenticatedRequest, asyncHandler, requireAuth, requireRole } from '../middleware/auth.js';
 import type { DesignCatalogItem } from '../types/index.js';
+import { SakhiProfile } from '../models/SakhiProfile.js';
+import { TailorDesign } from '../models/TailorDesign.js';
 
 export const tailorRouter = Router();
+
+const designInputSchema = z.object({
+  title: z.string().trim().min(2).max(100),
+  categoryId: z.string().trim().min(1).max(100).optional(),
+  categoryName: z.string().trim().min(1).max(100).optional(),
+  image: z.string().max(80_000).refine(value =>
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) || /^https:\/\//i.test(value),
+    'Choose a valid image under 55 KB or provide an HTTPS image URL'
+  ),
+  price: z.coerce.number().finite().positive().max(100_000),
+  estDays: z.coerce.number().int().min(1).max(365).default(3),
+  description: z.string().trim().max(2000).optional()
+}).strict();
+
+interface ProfileUser {
+  name: string;
+  role: string;
+  isActive: boolean;
+  isBlocked: boolean;
+}
+
+interface ProfileWithUser {
+  _id: unknown;
+  isApproved: boolean;
+  user: ProfileUser;
+}
+
+function isActiveApprovedProfile(value: unknown): value is ProfileWithUser {
+  if (typeof value !== 'object' || value === null) return false;
+  const profile = value as { _id?: unknown; isApproved?: unknown; user?: unknown };
+  if (typeof profile.user !== 'object' || profile.user === null) return false;
+  const user = profile.user as Record<string, unknown>;
+  return profile.isApproved === true &&
+    typeof user.name === 'string' &&
+    user.role === 'sakhi' &&
+    user.isActive === true &&
+    user.isBlocked !== true;
+}
+
+function toDesignCatalogItem(design: DesignCatalogItem, tailorName: string): DesignCatalogItem {
+  return {
+    id: design.id,
+    tailorId: design.tailorId,
+    tailorName,
+    categoryId: design.categoryId,
+    categoryName: design.categoryName,
+    title: design.title,
+    titleHi: design.titleHi,
+    image: design.image,
+    price: design.price,
+    estDays: design.estDays,
+    description: design.description || '',
+    isAvailable: design.isAvailable
+  };
+}
 
 // GET /api/tailors
 tailorRouter.get('/', (_req: Request, res: Response) => {
@@ -37,11 +95,40 @@ tailorRouter.get('/nearby', (req: Request, res: Response) => {
 });
 
 // GET /api/tailors/designs
-tailorRouter.get('/designs', (_req: Request, res: Response) => {
-  const verifiedTailorIds = new Set(db.tailors.filter(tailor => tailor.isVerified).map(tailor => tailor.id));
-  const designs = db.designs.filter(design => design.isAvailable && verifiedTailorIds.has(design.tailorId));
-  res.json({ success: true, count: designs.length, data: designs });
-});
+tailorRouter.get('/designs', asyncHandler(async (_req: Request, res: Response) => {
+  const [profiles, designs] = await Promise.all([
+    SakhiProfile.find({ isApproved: true })
+      .populate('user', 'name role isActive isBlocked')
+      .lean(),
+    TailorDesign.find({ isAvailable: true }).lean()
+  ]);
+  const namesByProfileId = new Map(
+    profiles.filter(isActiveApprovedProfile).map(profile => [
+      String(profile._id),
+      profile.user.name
+    ])
+  );
+  const visibleDesigns = designs
+    .filter(design => namesByProfileId.has(design.tailorId))
+    .map(design => toDesignCatalogItem(design, namesByProfileId.get(design.tailorId)!));
+  res.json({ success: true, count: visibleDesigns.length, data: visibleDesigns });
+}));
+
+tailorRouter.get('/:id/designs', asyncHandler(async (req: Request, res: Response) => {
+  const profile = await SakhiProfile.findById(req.params.id)
+    .populate('user', 'name role isActive isBlocked')
+    .lean();
+  if (!isActiveApprovedProfile(profile)) {
+    res.status(404).json({ success: false, message: 'Tailor profile not found' });
+    return;
+  }
+  const designs = await TailorDesign.find({ tailorId: String(profile._id), isAvailable: true }).lean();
+  res.json({
+    success: true,
+    count: designs.length,
+    data: designs.map(design => toDesignCatalogItem(design, profile.user.name))
+  });
+}));
 
 // GET /api/tailors/:id
 tailorRouter.get('/:id', (req: Request, res: Response) => {
@@ -172,61 +259,56 @@ tailorRouter.post('/:id/capacity', requireAuth, requireRole('tailor'), (req: Req
 });
 
 // POST /api/tailors/:id/designs
-tailorRouter.post('/:id/designs', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {
+tailorRouter.post('/:id/designs', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(item => item.id === id && item.userId === auth.userId);
-
-  if (!tailor) {
-    return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
+  const input = designInputSchema.parse(req.body);
+  const profile = await SakhiProfile.findOne({ _id: id, user: auth.userId })
+    .populate('user', 'name role isActive isBlocked')
+    .lean();
+  if (!isActiveApprovedProfile(profile)) {
+    res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
+    return;
   }
 
-  const { title, categoryId, categoryName, image, price, estDays, description } = req.body;
-  if (typeof title !== 'string' || title.trim().length < 2 || !Number.isFinite(Number(price)) || Number(price) <= 0) {
-    return res.status(400).json({ success: false, message: 'Design title and price are required' });
-  }
-  if (
-    typeof image !== 'string' ||
-    image.length > 80_000 ||
-    (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image) && !/^https:\/\//i.test(image))
-  ) {
-    return res.status(400).json({ success: false, message: 'Choose a valid image under 55 KB or provide an HTTPS image URL' });
-  }
-
-  const newDesign: DesignCatalogItem = {
+  const categoryName = input.categoryName || 'Custom Design';
+  const design = await TailorDesign.create({
     id: `d_${randomUUID()}`,
-    tailorId: tailor.id,
-    tailorName: tailor.name,
-    categoryId: typeof categoryId === 'string' && categoryId.trim()
-      ? categoryId.trim()
-      : categoryName?.toString().toLowerCase().includes('blouse') ? 'blouse' : 'custom',
-    categoryName: categoryName || 'Custom Design',
-    title: title.trim(),
-    image: image.trim(),
-    price: Number(price),
-    estDays: Number(estDays) || 3,
-    description: typeof description === 'string' ? description.trim() : '',
+    tailorId: String(profile._id),
+    tailorName: profile.user.name,
+    categoryId: input.categoryId || (categoryName.toLowerCase().includes('blouse') ? 'blouse' : 'custom'),
+    categoryName,
+    title: input.title,
+    image: input.image,
+    price: input.price,
+    estDays: input.estDays,
+    description: input.description || '',
     isAvailable: true
-  };
-
-  db.addDesign(newDesign);
-  res.status(201).json({ success: true, message: 'Design added to catalog', data: newDesign });
-});
+  });
+  res.status(201).json({
+    success: true,
+    message: 'Design added to catalog',
+    data: toDesignCatalogItem(design.toObject(), profile.user.name)
+  });
+}));
 
 // DELETE /api/tailors/:id/designs/:designId
-tailorRouter.delete('/:id/designs/:designId', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {
+tailorRouter.delete('/:id/designs/:designId', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const { id, designId } = req.params;
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(item => item.id === id && item.userId === auth.userId);
-  const design = db.designs.find(item => item.id === designId && item.tailorId === id);
-
-  if (!tailor || !design) {
-    return res.status(404).json({ success: false, message: 'Design or tailor profile not found' });
+  const profile = await SakhiProfile.findOne({ _id: id, user: auth.userId, isApproved: true }).lean();
+  if (!profile) {
+    res.status(404).json({ success: false, message: 'Design or tailor profile not found' });
+    return;
   }
 
-  db.deleteDesign(designId);
+  const design = await TailorDesign.findOneAndDelete({ id: designId, tailorId: id });
+  if (!design) {
+    res.status(404).json({ success: false, message: 'Design or tailor profile not found' });
+    return;
+  }
   res.json({ success: true, message: 'Design removed from catalog' });
-});
+}));
 
 // POST /api/tailors/availability
 tailorRouter.post('/availability', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {

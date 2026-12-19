@@ -273,6 +273,49 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(invalid.status).toBe(400);
   });
 
+  test('approved tailor design routes use MongoDB profiles and persist designs', async () => {
+    const designInput = {
+      title: 'Everyday blouse',
+      categoryName: 'Blouse Stitching',
+      image: 'data:image/jpeg;base64,YQ==',
+      price: 450,
+      estDays: 4,
+      description: 'Custom fitted blouse'
+    };
+
+    const unauthorized = await request(app)
+      .post(`/api/v1/tailors/${approvedProfile._id}/designs`)
+      .send(designInput);
+    expect(unauthorized.status).toBe(401);
+
+    const created = await request(app)
+      .post(`/api/v1/tailors/${approvedProfile._id}/designs`)
+      .set(auth(sakhiToken))
+      .send(designInput);
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({
+      tailorId: String(approvedProfile._id),
+      tailorName: 'Approved Sakhi',
+      title: designInput.title,
+      price: designInput.price,
+      isAvailable: true
+    });
+
+    const byTailor = await request(app).get(`/api/v1/tailors/${approvedProfile._id}/designs`);
+    expect(byTailor.status).toBe(200);
+    expect(byTailor.body.data).toEqual([created.body.data]);
+
+    const publicCatalog = await request(app).get('/api/v1/tailors/designs');
+    expect(publicCatalog.status).toBe(200);
+    expect(publicCatalog.body.data).toEqual([created.body.data]);
+
+    const removed = await request(app)
+      .delete(`/api/v1/tailors/${approvedProfile._id}/designs/${created.body.data.id}`)
+      .set(auth(sakhiToken));
+    expect(removed.status).toBe(200);
+    expect(await mongoose.connection.collection('designs').countDocuments({ id: created.body.data.id })).toBe(0);
+  });
+
   test('production refresh cookies support the cross-origin frontend', async () => {
     const originalNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
