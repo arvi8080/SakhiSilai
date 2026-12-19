@@ -280,6 +280,173 @@ const options: swaggerJsdoc.Options = {
           }
         }
       },
+      '/api/v1/sakhis/{id}/services': {
+        get: {
+          summary: 'List an approved Sakhi’s active services and saved rates',
+          tags: ['Sakhi Services'],
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } }
+          ],
+          responses: {
+            '200': { description: 'Active services with the Sakhi’s current MongoDB rate, bounded by the service price range' },
+            '404': { description: 'Approved Sakhi profile is unavailable' }
+          }
+        }
+      },
+      '/api/v1/sakhis/me/prices': {
+        get: {
+          summary: 'List catalog services and the authenticated Sakhi’s saved rates',
+          tags: ['Sakhi Services'],
+          responses: {
+            '200': { description: 'Active platform service catalog with per-Sakhi price and activation status' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Only an approved Sakhi can manage rates' }
+          }
+        },
+        put: {
+          summary: 'Add or update the authenticated Sakhi’s service rates and availability',
+          tags: ['Sakhi Services'],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['prices'],
+                  properties: {
+                    prices: {
+                      type: 'array',
+                      minItems: 1,
+                      maxItems: 100,
+                      items: {
+                        type: 'object',
+                        required: ['serviceId', 'price'],
+                        properties: {
+                          serviceId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' },
+                          price: { type: 'number', minimum: 1, maximum: 100000 },
+                          isActive: { type: 'boolean', default: true },
+                          estimatedDays: { type: 'integer', minimum: 1, maximum: 365 }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            '200': { description: 'Sakhi’s service rates saved' },
+            '400': { description: 'Rate is outside the configured service band or input is invalid' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Only an approved Sakhi can manage rates' },
+            '404': { description: 'Service does not exist or is inactive' }
+          }
+        }
+      },
+      '/api/v1/services': {
+        post: {
+          summary: 'Create a platform stitching service',
+          tags: ['Service Catalog'],
+          description: 'Admin-only. Sakhis configure their own rate and active status for each platform service.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['name', 'category', 'priceMin', 'priceMax', 'estimatedDays'],
+                  properties: {
+                    name: {
+                      type: 'object',
+                      required: ['en', 'hi', 'mr'],
+                      properties: { en: { type: 'string' }, hi: { type: 'string' }, mr: { type: 'string' } }
+                    },
+                    category: { type: 'string' },
+                    priceMin: { type: 'number', minimum: 1 },
+                    priceMax: { type: 'number', minimum: 1 },
+                    estimatedDays: { type: 'integer', minimum: 1, maximum: 365 },
+                    isActive: { type: 'boolean', default: true }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            '201': { description: 'Service created' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin role required' }
+          }
+        }
+      },
+      '/api/v1/services/all': {
+        get: {
+          summary: 'List all active and inactive platform services',
+          tags: ['Service Catalog'],
+          responses: {
+            '200': { description: 'Service catalog entries' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin role required' }
+          }
+        }
+      },
+      '/api/v1/services/{id}': {
+        patch: {
+          summary: 'Update a platform stitching service',
+          tags: ['Service Catalog'],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } }],
+          requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } }
+          },
+          responses: {
+            '200': { description: 'Service updated' },
+            '400': { description: 'Invalid price band or service data' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin role required' },
+            '404': { description: 'Service not found' }
+          }
+        },
+        '/api/v1/tailors/{id}/designs/{designId}/service': {
+          patch: {
+            summary: 'Link an owned design to the Sakhi’s active service',
+            tags: ['Sakhi Services'],
+            parameters: [
+              { name: 'id', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } },
+              { name: 'designId', in: 'path', required: true, schema: { type: 'string' } }
+            ],
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['serviceId'],
+                    properties: { serviceId: { type: 'string', nullable: true, pattern: '^[a-fA-F0-9]{24}$' } }
+                  }
+                }
+              }
+            },
+            responses: {
+              '200': { description: 'Design service link updated' },
+              '400': { description: 'Service is inactive or has no valid rate for this Sakhi' },
+              '401': { description: 'Authentication required' },
+              '403': { description: 'Tailor role required' },
+              '404': { description: 'Design or profile not found' }
+            }
+          }
+        },
+        delete: {
+          summary: 'Deactivate a platform stitching service',
+          tags: ['Service Catalog'],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } }],
+          responses: {
+            '200': { description: 'Service deactivated without deleting saved Sakhi rates' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Admin role required' },
+            '404': { description: 'Service not found' }
+          }
+        }
+      },
       '/api/auth/forgot-password': {
         post: {
           summary: 'Request password recovery',
@@ -436,8 +603,8 @@ const options: swaggerJsdoc.Options = {
             { name: 'quantity', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 1 } }
           ],
           responses: {
-            '200': { description: 'Current stitching rate, design adjustment, total, commission and Sakhi payout' },
-            '400': { description: 'Service, design, rate, or pincode is unavailable or invalid' },
+            '200': { description: 'Current service rate and saved design price; when a design is selected its final saved price replaces, rather than adds to, the service rate' },
+            '400': { description: 'Service, design, rate, service-design link, or pincode is unavailable or invalid' },
             '401': { description: 'Authentication required' },
             '403': { description: 'Customer role required' }
           }

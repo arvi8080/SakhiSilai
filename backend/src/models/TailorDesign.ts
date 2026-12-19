@@ -6,6 +6,7 @@ const tailorDesignSchema = new Schema({
   tailorName: { type: String, required: true },
   categoryId: { type: String, required: true },
   categoryName: { type: String, required: true },
+  serviceId: { type: Schema.Types.ObjectId, ref: 'Service', default: null, index: true },
   title: { type: String, required: true, trim: true, maxlength: 100 },
   titleHi: { type: String, trim: true, maxlength: 100 },
   image: { type: String, required: true, maxlength: 80_000 },

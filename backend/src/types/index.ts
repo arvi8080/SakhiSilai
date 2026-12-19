@@ -35,6 +35,7 @@ export interface DesignCatalogItem {
   tailorName?: string;
   categoryId: string;
   categoryName: string;
+  serviceId?: string;
   title: string;
   titleHi?: string;
   image: string;

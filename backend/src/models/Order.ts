@@ -8,7 +8,7 @@ const orderSchema = new Schema({
   deliveryPincode: { type: String, match: /^\d{6}$/ },
   unitPrice: { type: Number, min: 0 },
   designAdjustment: { type: Number, min: 0, default: 0 },
-  pricingSource: { type: String, enum: ['legacy', 'sakhi-service-price', 'sakhi-profile-design'], default: 'legacy' },
+  pricingSource: { type: String, enum: ['legacy', 'sakhi-service-price', 'sakhi-profile-design', 'sakhi-design-price'], default: 'legacy' },
   sakhiServicePrice: { type: Schema.Types.ObjectId, ref: 'SakhiServicePrice' },
   items: [{ type: Schema.Types.Mixed, required: true }],
   measurements: { type: Schema.Types.Mixed, required: true },

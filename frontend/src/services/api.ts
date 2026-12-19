@@ -1,4 +1,4 @@
-import type { OrderPlacementInput, TailorProfile, User } from '../types';
+import type { OrderPlacementInput, ServiceCategory, TailorProfile, User } from '../types';
 
 const getBaseUrl = () => {
   if (import.meta.env.VITE_API_URL) {
@@ -167,7 +167,25 @@ export interface OrderableService {
   priceMin: number | null;
   priceMax: number | null;
   estimatedDays: number;
+  price?: number | null;
 }
+
+export interface SakhiServicePriceOption extends OrderableService {
+  price: number | null;
+  isActive: boolean;
+}
+
+export interface AdminServiceCatalogItem {
+  id: string;
+  name: { en: string; hi: string; mr: string };
+  category: string;
+  priceMin: number;
+  priceMax: number;
+  estimatedDays: number;
+  isActive: boolean;
+}
+
+export type AdminServiceCatalogInput = Omit<AdminServiceCatalogItem, 'id'>;
 
 export interface OrderPriceQuote {
   sakhiId: string;
@@ -175,6 +193,8 @@ export interface OrderPriceQuote {
   serviceName: string;
   designId: string | null;
   stitchingRate: number;
+  designPrice: number | null;
+  pricingRule: 'sakhi-service-rate' | 'design-price-overrides-service';
   designAdjustment: number;
   totalAmount: number;
   commissionPercent: number;
@@ -188,10 +208,13 @@ export async function fetchOrderableServicesApi(): Promise<OrderableService[]> {
   if (!res.ok || !result.success || !Array.isArray(result.data)) {
     throw new Error(result.message || 'Could not load available stitching services');
   }
-  return result.data.map((item: Record<string, unknown>) => {
+  return result.data.map(mapOrderableService);
+}
+
+function mapOrderableService(item: Record<string, unknown>): OrderableService {
     const name = item.name as Record<string, unknown> | undefined;
     const service: OrderableService = {
-      id: String(item._id ?? item.id ?? ''),
+      id: String(item.serviceId ?? item._id ?? item.id ?? ''),
       category: String(item.category ?? ''),
       nameEn: String(name?.en ?? ''),
       nameHi: String(name?.hi ?? ''),
@@ -208,8 +231,117 @@ export async function fetchOrderableServicesApi(): Promise<OrderableService[]> {
     }
     if (service.priceMin !== null && !Number.isFinite(service.priceMin)) service.priceMin = null;
     if (service.priceMax !== null && !Number.isFinite(service.priceMax)) service.priceMax = null;
+    if (item.price !== null && item.price !== undefined) {
+      service.price = Number(item.price);
+      if (!Number.isFinite(service.price) || service.price <= 0) {
+        throw new Error('Available stitching service response has an invalid Sakhi price');
+      }
+    }
+    return service;
+}
+
+export async function fetchSakhiServicesApi(sakhiId: string): Promise<OrderableService[]> {
+  const res = await fetch(`${API_BASE_URL}/sakhis/${encodeURIComponent(sakhiId)}/services`, { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Could not load this Sakhi’s active stitching services');
+  }
+  return result.data.map((item: Record<string, unknown>) => {
+    const service = mapOrderableService(item);
+    if (service.price === undefined || service.price === null) {
+      throw new Error('Active stitching service response is missing the Sakhi’s price');
+    }
     return service;
   });
+}
+
+export async function fetchMyServicePricesApi(): Promise<SakhiServicePriceOption[]> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/sakhis/me/prices`, { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Could not load your service prices');
+  }
+  return result.data.map((item: Record<string, unknown>) => {
+    const service = mapOrderableService(item);
+    const price = item.price === null || item.price === undefined ? null : Number(item.price);
+    if (price !== null && (!Number.isFinite(price) || price <= 0)) {
+      throw new Error('Your service price response is invalid');
+    }
+    return { ...service, price, isActive: Boolean(item.isActive) };
+  });
+}
+
+export async function saveMyServicePricesApi(prices: Array<{
+  serviceId: string;
+  price: number;
+  isActive: boolean;
+  estimatedDays?: number;
+}>): Promise<void> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/sakhis/me/prices`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prices })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success) {
+    throw new Error(result.message || 'Could not save your service prices');
+  }
+}
+
+export async function fetchAdminServiceCatalogApi(): Promise<AdminServiceCatalogItem[]> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/services/all`, { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Could not load service catalog');
+  }
+  return result.data.map(mapAdminServiceCatalogItem);
+}
+
+function mapAdminServiceCatalogItem(item: Record<string, unknown>): AdminServiceCatalogItem {
+  const name = item.name as Record<string, unknown> | undefined;
+  const service: AdminServiceCatalogItem = {
+    id: String(item._id ?? ''),
+    name: {
+      en: String(name?.en ?? ''),
+      hi: String(name?.hi ?? ''),
+      mr: String(name?.mr ?? '')
+    },
+    category: String(item.category ?? ''),
+    priceMin: Number(item.priceMin),
+    priceMax: Number(item.priceMax),
+    estimatedDays: Number(item.estimatedDays),
+    isActive: Boolean(item.isActive)
+  };
+  if (
+    !/^[a-f0-9]{24}$/i.test(service.id)
+    || !service.name.en || !service.name.hi || !service.name.mr
+    || !service.category
+    || !Number.isFinite(service.priceMin) || service.priceMin <= 0
+    || !Number.isFinite(service.priceMax) || service.priceMax < service.priceMin
+    || !Number.isInteger(service.estimatedDays) || service.estimatedDays < 1
+  ) {
+    throw new Error('Service catalog response is invalid');
+  }
+  return service;
+}
+
+export async function saveAdminServiceCatalogApi(
+  input: AdminServiceCatalogInput,
+  serviceId?: string
+): Promise<AdminServiceCatalogItem> {
+  const res = await authenticatedFetch(
+    `${API_BASE_URL}/services${serviceId ? `/${encodeURIComponent(serviceId)}` : ''}`,
+    {
+      method: serviceId ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    }
+  );
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Could not save service catalog entry');
+  }
+  return mapAdminServiceCatalogItem(result.data as Record<string, unknown>);
 }
 
 export async function fetchOrderQuoteApi(input: {
@@ -238,6 +370,8 @@ export async function fetchOrderQuoteApi(input: {
     serviceName: String(quote.serviceName ?? ''),
     designId: quote.designId === null ? null : String(quote.designId ?? ''),
     stitchingRate: Number(quote.stitchingRate),
+    designPrice: quote.designPrice === null || quote.designPrice === undefined ? null : Number(quote.designPrice),
+    pricingRule: String(quote.pricingRule) as OrderPriceQuote['pricingRule'],
     designAdjustment: Number(quote.designAdjustment),
     totalAmount: Number(quote.totalAmount),
     commissionPercent: Number(quote.commissionPercent),
@@ -249,9 +383,11 @@ export async function fetchOrderQuoteApi(input: {
     || mapped.sakhiId !== input.sakhiId
     || !mapped.serviceName
     || (mapped.serviceId !== null && !/^[a-f0-9]{24}$/i.test(mapped.serviceId))
-    || mapped.serviceId !== (input.serviceId ?? null)
+    || Boolean(input.serviceId && mapped.serviceId !== input.serviceId)
     || mapped.designId !== (input.designId ?? null)
     || !Number.isFinite(mapped.stitchingRate) || mapped.stitchingRate <= 0
+    || (mapped.designPrice !== null && (!Number.isFinite(mapped.designPrice) || mapped.designPrice <= 0))
+    || !['sakhi-service-rate', 'design-price-overrides-service'].includes(mapped.pricingRule)
     || !Number.isFinite(mapped.designAdjustment) || mapped.designAdjustment < 0
     || !Number.isFinite(mapped.totalAmount) || mapped.totalAmount <= 0
     || !Number.isFinite(mapped.commissionPercent) || mapped.commissionPercent < 0 || mapped.commissionPercent > 100
@@ -347,6 +483,19 @@ export async function createTailorDesignApi(tailorId: string, designData: Record
   } catch (err) {
     throw err instanceof Error ? err : new Error('Design creation failed');
   }
+}
+
+export async function updateTailorDesignServiceApi(tailorId: string, designId: string, serviceId: string | null) {
+  const res = await authenticatedFetch(`${API_BASE_URL}/tailors/${encodeURIComponent(tailorId)}/designs/${encodeURIComponent(designId)}/service`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serviceId })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Could not link the design to this service');
+  }
+  return result.data;
 }
 
 export async function deleteTailorDesignApi(tailorId: string, designId: string) {
@@ -816,8 +965,23 @@ export async function fetchCategoriesApi() {
   try {
     const res = await fetch(`${API_BASE_URL}/categories`);
     if (!res.ok) throw new Error('Failed to fetch categories');
-    const data = await res.json();
-    return data.data;
+    const result = await res.json();
+    if (!result.success || !Array.isArray(result.data)) throw new Error('Category response is invalid');
+    return (result.data as Array<Record<string, unknown>>).map((item): ServiceCategory => {
+      const name = item.name as Record<string, unknown> | undefined;
+      const description = item.description as Record<string, unknown> | undefined;
+      return {
+        id: String(item._id ?? item.id ?? ''),
+        nameEn: String(name?.en ?? ''),
+        nameHi: String(name?.hi ?? ''),
+        iconName: 'Scissors',
+        descriptionEn: String(description?.en ?? ''),
+        descriptionHi: String(description?.hi ?? ''),
+        startingPrice: Number(item.basePrice ?? item.priceMin ?? 0),
+        estDays: Number(item.estimatedDays ?? 0),
+        popular: false
+      };
+    }).filter(category => Boolean(category.id && category.nameEn));
   } catch (err) {
     return null;
   }

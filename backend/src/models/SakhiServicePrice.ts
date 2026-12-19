@@ -3,7 +3,7 @@ import mongoose, { Schema } from 'mongoose';
 const sakhiServicePriceSchema = new Schema({
   sakhi: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   service: { type: Schema.Types.ObjectId, ref: 'Service', required: true, index: true },
-  price: { type: Number, required: true, min: 0 },
+  price: { type: Number, required: true, min: 1 },
   estimatedDays: { type: Number, min: 1, max: 365 },
   isActive: { type: Boolean, default: true, index: true }
 }, { timestamps: true });

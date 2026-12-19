@@ -40,6 +40,7 @@ import {
   deleteTailorGalleryImageApi,
   updateTailorCapacityApi,
   createTailorDesignApi,
+  updateTailorDesignServiceApi,
   deleteTailorDesignApi,
   registerTailorApi,
   fetchLocationsApi,
@@ -96,6 +97,7 @@ interface DataContextType {
   
   addDesign: (design: Omit<DesignCatalogItem, 'id'>) => Promise<void>;
   updateDesign: (id: string, updates: Partial<DesignCatalogItem>) => void;
+  updateDesignService: (tailorId: string, designId: string, serviceId: string | null) => Promise<void>;
   deleteDesign: (id: string) => void;
 
   addCategory: (category: Omit<ServiceCategory, 'id'>) => void;
@@ -492,6 +494,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       title: design.title,
       categoryId: design.categoryId,
       categoryName: design.categoryName,
+      serviceId: design.serviceId,
       image: design.image,
       price: design.price,
       estDays: design.estDays,
@@ -502,6 +505,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateDesign = (id: string, updates: Partial<DesignCatalogItem>) => {
     setDesigns(prev => prev.map(d => (d.id === id ? { ...d, ...updates } : d)));
+  };
+
+  const updateDesignService = async (tailorId: string, designId: string, serviceId: string | null) => {
+    const saved = await updateTailorDesignServiceApi(tailorId, designId, serviceId);
+    setDesigns(prev => prev.map(design => design.id === designId ? { ...design, serviceId: saved.serviceId } : design));
   };
 
   const deleteDesign = async (id: string) => {
@@ -784,6 +792,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         addDesign,
         updateDesign,
+        updateDesignService,
         deleteDesign,
 
         addCategory,

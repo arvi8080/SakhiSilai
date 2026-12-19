@@ -107,7 +107,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       { sakhi: unapprovedSakhi._id, service: service._id, price: 300, isActive: true },
       { sakhi: anotherSakhi._id, service: service._id, price: 300, isActive: true }
     ]);
-    await CommissionConfig.create({ percent: 5 });
+    await CommissionConfig.create({ percent: 0 });
 
     customerAToken = issueAccessToken(String(customerA._id), 'customer', 0);
     customerBToken = issueAccessToken(String(customerB._id), 'customer', 0);
@@ -127,8 +127,8 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     const stored = await Order.findById(created._id);
     expect(created.orderNumber).toMatch(/^SK-\d{4}-[A-F0-9]{10}$/);
     expect(stored!.totalAmount).toBe(600);
-    expect(stored!.commissionAmount).toBe(30);
-    expect(stored!.sakhiAmount).toBe(570);
+    expect(stored!.commissionAmount).toBe(0);
+    expect(stored!.sakhiAmount).toBe(600);
     const count = await Order.countDocuments();
     for (const field of ['totalAmount', 'unitPrice', 'customerId', 'customer', 'status', 'role', 'sakhi', 'commissionAmount', 'sakhiAmount', 'payout']) {
       const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
@@ -217,7 +217,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     ]);
     expect(concurrent.map(r => r.status).sort()).toEqual([201, 409]);
     const first = concurrent.find(r => r.status === 201)!;
-    expect(first.body.data.amount).toBe(570);
+    expect(first.body.data.amount).toBe(600);
     const second = await request(app).post('/api/v1/payouts').set(auth(adminToken)).send({ sakhiId: approvedProfile._id });
     expect(second.status).toBe(409);
     expect(second.body.code).toBe('NOTHING_TO_PAY');
@@ -228,7 +228,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect((await request(app).patch(`/api/v1/payouts/${payoutId}/paid`).set(auth(adminToken)).send({ reference: 'UTR123' })).status).toBe(409);
     const earnings = await request(app).get('/api/v1/payouts/earnings').set(auth(sakhiToken));
     expect(earnings.status).toBe(200);
-    expect(earnings.body.data.total).toBe(570);
+    expect(earnings.body.data.total).toBe(600);
   });
 
   test('8 reviews: owner, completion, one per order and rating', async () => {
@@ -838,10 +838,172 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     });
   });
 
+  test('approved Sakhis can add, edit and deactivate only their own active service rates', async () => {
+    const updated = await request(app).put('/api/v1/sakhis/me/prices')
+      .set(auth(sakhiToken))
+      .send({ prices: [{ serviceId: String(service._id), price: 350, isActive: true, estimatedDays: 2 }] });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data[0]).toMatchObject({
+      sakhi: String(sakhi._id),
+      service: String(service._id),
+      price: 350,
+      isActive: true
+    });
+
+    const ownCatalog = await request(app).get(`/api/v1/sakhis/${approvedProfile._id}/services`);
+    expect(ownCatalog.status).toBe(200);
+    expect(ownCatalog.body.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ serviceId: String(service._id), price: 350 })
+    ]));
+    const otherCatalog = await request(app).get(`/api/v1/sakhis/${anotherProfile._id}/services`);
+    expect(otherCatalog.body.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ serviceId: String(service._id), price: 300 })
+    ]));
+
+    const unapproved = await request(app).put('/api/v1/sakhis/me/prices')
+      .set(auth(unapprovedSakhiToken))
+      .send({ prices: [{ serviceId: String(service._id), price: 350, isActive: true }] });
+    expect(unapproved.status).toBe(403);
+
+    const deactivated = await request(app).put('/api/v1/sakhis/me/prices')
+      .set(auth(sakhiToken))
+      .send({ prices: [{ serviceId: String(service._id), price: 350, isActive: false }] });
+    expect(deactivated.status).toBe(200);
+    const noActiveOffer = await request(app).get(`/api/v1/sakhis/${approvedProfile._id}/services`);
+    expect(noActiveOffer.body.data).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ serviceId: String(service._id) })
+    ]));
+
+    const reactivated = await request(app).put('/api/v1/sakhis/me/prices')
+      .set(auth(sakhiToken))
+      .send({ prices: [{ serviceId: String(service._id), price: 350, isActive: true }] });
+    expect(reactivated.status).toBe(200);
+    const activeAgain = await request(app).get(`/api/v1/sakhis/${approvedProfile._id}/services`);
+    expect(activeAgain.body.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ serviceId: String(service._id), price: 350 })
+    ]));
+
+    await SakhiServicePrice.updateOne(
+      { sakhi: sakhi._id, service: service._id },
+      { $set: { price: 300, isActive: true } }
+    );
+  });
+
+  test('admin can create, edit and deactivate service catalog entries', async () => {
+    const invalidBand = await request(app).patch(`/api/v1/services/${service._id}`)
+      .set(auth(adminToken))
+      .send({ priceMin: 400 });
+    expect(invalidBand.status).toBe(409);
+    expect(invalidBand.body.code).toBe('ACTIVE_SAKHI_RATES_OUT_OF_BAND');
+
+    const created = await request(app).post('/api/v1/services').set(auth(adminToken)).send({
+      name: { en: 'Suit Stitching', hi: 'सूट सिलाई', mr: 'सूट शिवण' },
+      category: 'suit',
+      priceMin: 200,
+      priceMax: 1200,
+      estimatedDays: 4,
+      isActive: true
+    });
+    expect(created.status).toBe(201);
+    const serviceId = String(created.body.data._id);
+    expect(created.body.data.isActive).toBe(true);
+
+    const updated = await request(app).patch(`/api/v1/services/${serviceId}`).set(auth(adminToken)).send({
+      priceMin: 250,
+      priceMax: 1500
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data).toMatchObject({ priceMin: 250, priceMax: 1500 });
+
+    const reactivated = await request(app).patch(`/api/v1/services/${serviceId}`).set(auth(adminToken)).send({ isActive: true });
+    expect(reactivated.status).toBe(200);
+    expect(reactivated.body.data.isActive).toBe(true);
+
+    const deactivated = await request(app).delete(`/api/v1/services/${serviceId}`).set(auth(adminToken));
+    expect(deactivated.status).toBe(200);
+    expect(deactivated.body.data.isActive).toBe(false);
+  });
+
+  test('design service links require an active rate owned by the design Sakhi', async () => {
+    const design = await request(app).post(`/api/v1/tailors/${approvedProfile._id}/designs`)
+      .set(auth(sakhiToken))
+      .send({
+        title: 'Jeans Design',
+        categoryId: 'blouse',
+        categoryName: 'Blouse',
+        image: 'https://example.com/design.jpg',
+        price: 450,
+        estDays: 3
+      });
+    expect(design.status).toBe(201);
+
+    const linked = await request(app).patch(`/api/v1/tailors/${approvedProfile._id}/designs/${design.body.data.id}/service`)
+      .set(auth(sakhiToken))
+      .send({ serviceId: String(service._id) });
+    expect(linked.status).toBe(200);
+    expect(linked.body.data.serviceId).toBe(String(service._id));
+
+    const unownedService = await Service.create({
+      name: { hi: 'कढ़ाई', en: 'Embroidery', mr: 'भरतकाम' },
+      category: 'embroidery',
+      priceMin: 100,
+      priceMax: 2000,
+      estimatedDays: 5,
+      isActive: true
+    });
+    const invalidLink = await request(app).patch(`/api/v1/tailors/${anotherProfile._id}/designs/${design.body.data.id}/service`)
+      .set(auth(anotherSakhiToken))
+      .send({ serviceId: String(unownedService._id) });
+    expect(invalidLink.status).toBe(400);
+    expect(invalidLink.body.code).toBe('SAKHI_SERVICE_UNAVAILABLE');
+  });
+
+  test('an unlinked saved design remains bookable at its final MongoDB price without a service catalog', async () => {
+    const design = await TailorDesign.create({
+      id: 'd_saved_jeans_without_service',
+      tailorId: String(approvedProfile._id),
+      tailorName: sakhi.name,
+      categoryId: 'custom',
+      categoryName: 'Jeans',
+      title: 'Jeans',
+      image: 'https://example.com/jeans.jpg',
+      price: 450,
+      estDays: 1,
+      isAvailable: true
+    });
+    await CommissionConfig.deleteMany({});
+    await CommissionConfig.create({ percent: 0 });
+    try {
+      const quote = await request(app).get('/api/v1/orders/quote').set(auth(customerAToken)).query({
+        sakhiId: String(approvedProfile._id),
+        designId: design.id,
+        deliveryPincode: '226301'
+      });
+      expect(quote.status).toBe(200);
+      expect(quote.body.data).toMatchObject({
+        serviceId: null,
+        designPrice: 450,
+        pricingRule: 'design-price-overrides-service',
+        totalAmount: 450,
+        commissionPercent: 0,
+        commissionAmount: 0,
+        sakhiAmount: 450
+      });
+    } finally {
+      await CommissionConfig.deleteMany({});
+      await CommissionConfig.create({ percent: 0 });
+    }
+  });
+
   test('design-based quote and order use the saved Sakhi rate and design price', async () => {
+    await SakhiServicePrice.updateOne(
+      { sakhi: sakhi._id, service: service._id },
+      { $set: { price: 500, isActive: true } }
+    );
     const design = await TailorDesign.create({
       id: 'd_order_price_jeans',
       tailorId: String(approvedProfile._id),
+      serviceId: service._id,
       tailorName: sakhi.name,
       categoryId: 'custom',
       categoryName: 'Custom Design',
@@ -862,10 +1024,12 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(quote.status).toBe(200);
     expect(quote.body.data).toMatchObject({
       sakhiId: String(approvedProfile._id),
-      serviceId: null,
+      serviceId: String(service._id),
       designId: design.id,
-      stitchingRate: 300,
-      designAdjustment: 150,
+      stitchingRate: 500,
+      designPrice: 450,
+      pricingRule: 'design-price-overrides-service',
+      designAdjustment: 0,
       totalAmount: 450,
       commissionPercent: 0,
       commissionAmount: 0,
@@ -883,21 +1047,26 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     });
     expect(response.status).toBe(201);
     const order = await Order.findById(response.body.data._id);
-    expect(order!.service).toBeNull();
-    expect(order!.pricingSource).toBe('sakhi-profile-design');
-    expect(order!.unitPrice).toBe(300);
-    expect(order!.designAdjustment).toBe(150);
+    expect(String(order!.service)).toBe(String(service._id));
+    expect(order!.pricingSource).toBe('sakhi-design-price');
+    expect(order!.unitPrice).toBe(450);
+    expect(order!.items[0]).toMatchObject({ unitPrice: 450 });
+    expect(order!.designAdjustment).toBe(0);
     expect(order!.totalAmount).toBe(450);
     expect(order!.commissionAmount).toBe(0);
     expect(order!.sakhiAmount).toBe(450);
 
     await CommissionConfig.deleteMany({});
-    await CommissionConfig.create({ percent: 5 });
+    await CommissionConfig.create({ percent: 0 });
+    await SakhiServicePrice.updateOne(
+      { sakhi: sakhi._id, service: service._id },
+      { $set: { price: 300, isActive: true } }
+    );
   });
 
   test('pricing model: a ₹450 order with zero commission pays the Sakhi the full amount', async () => {
     await CommissionConfig.deleteMany({});
-    await CommissionConfig.create({ percent: 0 });
+    await CommissionConfig.create({ percent: 5 });
     await SakhiServicePrice.updateOne(
       { sakhi: sakhi._id, service: service._id },
       { $set: { price: 450 } }
@@ -919,12 +1088,17 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(stored!.commissionPercent).toBe(0);
     expect(stored!.commissionAmount).toBe(0);
     expect(stored!.sakhiAmount).toBe(450);
+    const attemptToChangeCommission = await request(app).put('/api/v1/services/commission')
+      .set(auth(adminToken))
+      .send({ percent: 1 });
+    expect(attemptToChangeCommission.status).toBe(400);
+    expect(attemptToChangeCommission.body.code).toBe('COMMISSION_FIXED_AT_ZERO');
     await SakhiServicePrice.updateOne(
       { sakhi: sakhi._id, service: service._id },
       { $set: { price: 300 } }
     );
     await CommissionConfig.deleteMany({});
-    await CommissionConfig.create({ percent: 5 });
+    await CommissionConfig.create({ percent: 0 });
   });
 
   test('pricing model: server total and snapshot survive Sakhi price change', async () => {

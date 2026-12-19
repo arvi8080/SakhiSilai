@@ -18,11 +18,18 @@ import {
   ShieldCheck,
   CheckCircle,
   XCircle,
-  Trash2,
   Lock
 } from 'lucide-react';
 import type { OrderStatus } from '../../types';
-import { broadcastNotificationApi, fetchAdminStats, type AdminStats } from '../../services/api';
+import {
+  broadcastNotificationApi,
+  fetchAdminStats,
+  fetchAdminServiceCatalogApi,
+  saveAdminServiceCatalogApi,
+  type AdminServiceCatalogInput,
+  type AdminServiceCatalogItem,
+  type AdminStats
+} from '../../services/api';
 import { imageSource } from '../../utils/imageSource';
 
 interface AdminDashboardPageProps {
@@ -52,8 +59,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
     complaints,
     reviews,
     verifyTailor,
-    addCategory,
-    deleteCategory,
     addVillageToDistrict,
     addDistrictToState,
     addState,
@@ -108,10 +113,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   const [tailorSubFilter, setTailorSubFilter] = useState<'all' | 'pending' | 'verified' | 'suspended'>('all');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
 
-  // Category Form
-  const [catEn, setCatEn] = useState('');
-  const [catHi, setCatHi] = useState('');
-  const [catPrice, setCatPrice] = useState(300);
+  const [serviceCatalog, setServiceCatalog] = useState<AdminServiceCatalogItem[]>([]);
+  const [serviceCatalogLoading, setServiceCatalogLoading] = useState(false);
+  const [serviceCatalogError, setServiceCatalogError] = useState('');
+  const [serviceCatalogSaving, setServiceCatalogSaving] = useState(false);
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
+  const [serviceDraft, setServiceDraft] = useState({
+    name: { en: '', hi: '', mr: '' },
+    category: '',
+    priceMin: '',
+    priceMax: '',
+    estimatedDays: '',
+    isActive: true
+  });
 
   // Location Form
   const [targetStateId, setTargetStateId] = useState('up');
@@ -154,21 +168,101 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
     0
   );
 
-  // Submit Category
-  const handleAddCategory = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!catEn) return;
-    addCategory({
-      nameEn: catEn,
-      nameHi: catHi || catEn,
-      iconName: 'Scissors',
-      descriptionEn: 'Custom stitching category added by admin.',
-      descriptionHi: 'प्रशासक द्वारा जोड़ी गई नई सिलाई श्रेणी।',
-      startingPrice: Number(catPrice),
-      estDays: 3
+  useEffect(() => {
+    if (activeAdminTab !== 'categories') return;
+    let active = true;
+    setServiceCatalogLoading(true);
+    setServiceCatalogError('');
+    fetchAdminServiceCatalogApi()
+      .then(items => { if (active) setServiceCatalog(items); })
+      .catch(error => {
+        if (active) setServiceCatalogError(error instanceof Error ? error.message : 'Could not load service catalog.');
+      })
+      .finally(() => { if (active) setServiceCatalogLoading(false); });
+    return () => { active = false; };
+  }, [activeAdminTab]);
+
+  const resetServiceDraft = () => {
+    setServiceDraft({
+      name: { en: '', hi: '', mr: '' },
+      category: '',
+      priceMin: '',
+      priceMax: '',
+      estimatedDays: '',
+      isActive: true
     });
-    setCatEn('');
-    setCatHi('');
+    setEditingServiceId(null);
+  };
+
+  const handleSaveService = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const priceMin = Number(serviceDraft.priceMin);
+    const priceMax = Number(serviceDraft.priceMax);
+    const estimatedDays = Number(serviceDraft.estimatedDays);
+    if (
+      !Number.isFinite(priceMin) || priceMin <= 0 ||
+      !Number.isFinite(priceMax) || priceMax < priceMin ||
+      !Number.isInteger(estimatedDays) || estimatedDays < 1
+    ) {
+      setServiceCatalogError('Enter a valid positive price range and at least one estimated day.');
+      return;
+    }
+
+    const input: AdminServiceCatalogInput = {
+      name: serviceDraft.name,
+      category: serviceDraft.category.trim(),
+      priceMin,
+      priceMax,
+      estimatedDays,
+      isActive: serviceDraft.isActive
+    };
+    setServiceCatalogSaving(true);
+    setServiceCatalogError('');
+    try {
+      const saved = await saveAdminServiceCatalogApi(input, editingServiceId || undefined);
+      setServiceCatalog(current => editingServiceId
+        ? current.map(item => item.id === saved.id ? saved : item)
+        : [saved, ...current]);
+      resetServiceDraft();
+    } catch (error) {
+      setServiceCatalogError(error instanceof Error ? error.message : 'Could not save service catalog entry.');
+    } finally {
+      setServiceCatalogSaving(false);
+    }
+  };
+
+  const handleEditService = (service: AdminServiceCatalogItem) => {
+    setServiceDraft({
+      name: { ...service.name },
+      category: service.category,
+      priceMin: String(service.priceMin),
+      priceMax: String(service.priceMax),
+      estimatedDays: String(service.estimatedDays),
+      isActive: service.isActive
+    });
+    setEditingServiceId(service.id);
+    setServiceCatalogError('');
+  };
+
+  const handleToggleService = async (service: AdminServiceCatalogItem) => {
+    setServiceCatalogSaving(true);
+    setServiceCatalogError('');
+    try {
+      const input: AdminServiceCatalogInput = {
+        name: service.name,
+        category: service.category,
+        priceMin: service.priceMin,
+        priceMax: service.priceMax,
+        estimatedDays: service.estimatedDays,
+        isActive: !service.isActive
+      };
+      const saved = await saveAdminServiceCatalogApi(input, service.id);
+      setServiceCatalog(current => current.map(item => item.id === saved.id ? saved : item));
+    } catch (error) {
+      setServiceCatalogError(error instanceof Error ? error.message : 'Could not update service status.');
+    } finally {
+      setServiceCatalogSaving(false);
+    }
   };
 
   // Submit Village
@@ -238,7 +332,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
     { id: 'orders', label: lang === 'hi' ? 'ऑर्डर्स' : 'Orders', icon: Package, badge: activeOrders.length },
     { id: 'complaints', label: lang === 'hi' ? 'शिकायतें' : 'Complaints', icon: AlertTriangle, badge: openComplaints.length, highlight: openComplaints.length > 0 },
     { id: 'locations', label: lang === 'hi' ? 'सेवा क्षेत्र (Locations)' : 'Locations', icon: MapPin, badge: null },
-    { id: 'categories', label: lang === 'hi' ? 'श्रेणियां (Categories)' : 'Categories', icon: Layers, badge: categories.length },
+    { id: 'categories', label: lang === 'hi' ? 'सिलाई सेवाएं (Stitching Services)' : 'Stitching Services', icon: Layers, badge: serviceCatalog.length },
     { id: 'reviews', label: lang === 'hi' ? 'समीक्षाएं (Reviews)' : 'Reviews', icon: Star, badge: reviews.length },
     { id: 'notifications', label: lang === 'hi' ? 'सूचनाएं (Broadcast)' : 'Notifications', icon: Bell, badge: null },
     { id: 'analytics', label: lang === 'hi' ? 'एनालिटिक्स' : 'Analytics', icon: BarChart3, badge: null },
@@ -991,71 +1085,136 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
           )}
 
           {/* ========================================================================= */}
-          {/* 7. SERVICE & CATEGORY MANAGEMENT */}
+          {/* 7. SERVICE CATALOG MANAGEMENT */}
           {/* ========================================================================= */}
           {activeAdminTab === 'categories' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-md space-y-4">
-                <h3 className="font-black text-base text-[#2A1B3D]">👗 नई सिलाई श्रेणी जोड़ें (Add Category)</h3>
-                <form onSubmit={handleAddCategory} className="space-y-3 text-xs font-bold">
-                  <div>
-                    <label className="block text-stone-700 mb-1">Category Name (English)</label>
+            <section className="space-y-5">
+              <div>
+                <h3 className="font-black text-xl text-[#2A1B3D]">Stitching service catalog</h3>
+                <p className="mt-1 text-sm text-stone-600">
+                  Manage platform service definitions and allowed rate bands. Approved Sakhis set their own actual rate and availability for each service.
+                </p>
+              </div>
+              {serviceCatalogError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{serviceCatalogError}</p>}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <form onSubmit={handleSaveService} className="space-y-3 rounded-3xl border border-stone-200 bg-white p-6 shadow-md">
+                  <h4 className="font-black text-base text-[#2A1B3D]">{editingServiceId ? 'Edit service' : 'Add service'}</h4>
+                  {(['en', 'hi', 'mr'] as const).map(language => (
+                    <label key={language} className="block text-xs font-bold text-stone-700">
+                      {language === 'en' ? 'Service name (English)' : language === 'hi' ? 'सेवा का नाम (हिंदी)' : 'सेवेचे नाव (मराठी)'}
+                      <input
+                        type="text"
+                        value={serviceDraft.name[language]}
+                        onChange={event => setServiceDraft(current => ({
+                          ...current,
+                          name: { ...current.name, [language]: event.target.value }
+                        }))}
+                        className="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-stone-50 px-3"
+                        required
+                      />
+                    </label>
+                  ))}
+                  <label className="block text-xs font-bold text-stone-700">
+                    Category key
                     <input
                       type="text"
-                      placeholder="e.g. Lehenga Stitching"
-                      value={catEn}
-                      onChange={e => setCatEn(e.target.value)}
-                      className="w-full bg-stone-50 border border-stone-300 rounded-xl p-3"
+                      value={serviceDraft.category}
+                      onChange={event => setServiceDraft(current => ({ ...current, category: event.target.value }))}
+                      className="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-stone-50 px-3"
                       required
                     />
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block text-xs font-bold text-stone-700">
+                      Minimum allowed rate (₹)
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        value={serviceDraft.priceMin}
+                        onChange={event => setServiceDraft(current => ({ ...current, priceMin: event.target.value }))}
+                        className="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-stone-50 px-3"
+                        required
+                      />
+                    </label>
+                    <label className="block text-xs font-bold text-stone-700">
+                      Maximum allowed rate (₹)
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        value={serviceDraft.priceMax}
+                        onChange={event => setServiceDraft(current => ({ ...current, priceMax: event.target.value }))}
+                        className="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-stone-50 px-3"
+                        required
+                      />
+                    </label>
                   </div>
-
-                  <div>
-                    <label className="block text-stone-700 mb-1">श्रेणी का नाम (हिंदी)</label>
-                    <input
-                      type="text"
-                      placeholder="उदा. लहंगा सिलाई"
-                      value={catHi}
-                      onChange={e => setCatHi(e.target.value)}
-                      className="w-full bg-stone-50 border border-stone-300 rounded-xl p-3"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-stone-700 mb-1">Base Price (₹)</label>
+                  <label className="block text-xs font-bold text-stone-700">
+                    Estimated days
                     <input
                       type="number"
-                      value={catPrice}
-                      onChange={e => setCatPrice(Number(e.target.value))}
-                      className="w-full bg-stone-50 border border-stone-300 rounded-xl p-3"
+                      min="1"
+                      max="365"
+                      step="1"
+                      value={serviceDraft.estimatedDays}
+                      onChange={event => setServiceDraft(current => ({ ...current, estimatedDays: event.target.value }))}
+                      className="mt-1 min-h-11 w-full rounded-xl border border-stone-300 bg-stone-50 px-3"
+                      required
                     />
-                  </div>
-
-                  <button type="submit" className="w-full py-3.5 bg-[#E91E63] text-white font-black rounded-2xl shadow-lg">
-                    Save Dynamic Category
-                  </button>
-                </form>
-              </div>
-
-              <div className="space-y-3">
-                <h3 className="font-black text-base text-[#2A1B3D]">सक्रिय श्रेणियां ({categories.length})</h3>
-                {categories.map(c => (
-                  <div key={c.id} className="bg-white p-4 rounded-2xl border border-stone-200 flex items-center justify-between text-xs">
-                    <div>
-                      <h4 className="font-black text-stone-900">{c.nameEn} ({c.nameHi})</h4>
-                      <p className="text-stone-500 font-medium">Starting from ₹{c.startingPrice}</p>
-                    </div>
-                    <button
-                      onClick={() => deleteCategory(c.id)}
-                      className="p-2 text-stone-400 hover:text-red-600 transition"
-                      title="Delete Category"
-                    >
-                      <Trash2 className="w-4 h-4" />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-bold text-stone-700">
+                    <input
+                      type="checkbox"
+                      checked={serviceDraft.isActive}
+                      onChange={event => setServiceDraft(current => ({ ...current, isActive: event.target.checked }))}
+                      className="h-4 w-4"
+                    />
+                    Active for Sakhi service catalogs
+                  </label>
+                  <div className="flex gap-2">
+                    <button type="submit" disabled={serviceCatalogSaving} className="min-h-11 flex-1 rounded-xl bg-[#1B4D3E] px-4 font-black text-white disabled:opacity-50">
+                      {serviceCatalogSaving ? 'Saving…' : editingServiceId ? 'Save changes' : 'Create service'}
                     </button>
+                    {editingServiceId && (
+                      <button type="button" onClick={resetServiceDraft} className="min-h-11 rounded-xl border border-stone-300 px-4 font-bold text-stone-700">
+                        Cancel
+                      </button>
+                    )}
                   </div>
-                ))}
+                </form>
+
+                <div className="space-y-3">
+                  <h4 className="font-black text-base text-stone-900">
+                    Catalog entries ({serviceCatalog.length})
+                  </h4>
+                  {serviceCatalogLoading ? (
+                    <p role="status" className="rounded-xl bg-white p-5 text-sm text-stone-600">Loading catalog…</p>
+                  ) : serviceCatalog.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-stone-300 bg-white p-5 text-sm text-stone-600">No service definitions are configured yet.</p>
+                  ) : serviceCatalog.map(service => (
+                    <article key={service.id} className="flex items-start justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 text-xs">
+                      <div>
+                        <h5 className="font-black text-stone-900">{service.name.en}</h5>
+                        <p className="text-stone-500">{service.name.hi} · {service.name.mr}</p>
+                        <p className="mt-1 text-stone-600">
+                          {service.category} · ₹{service.priceMin}–₹{service.priceMax} · {service.estimatedDays} days
+                        </p>
+                        <span className={`mt-2 inline-flex rounded-full px-2 py-1 font-bold ${service.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-100 text-stone-600'}`}>
+                          {service.isActive ? 'Active' : 'Inactive'}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 flex-col gap-2">
+                        <button type="button" onClick={() => handleEditService(service)} className="rounded-lg border border-stone-300 px-3 py-2 font-bold">Edit</button>
+                        <button type="button" disabled={serviceCatalogSaving} onClick={() => void handleToggleService(service)} className="rounded-lg border border-stone-300 px-3 py-2 font-bold disabled:opacity-50">
+                          {service.isActive ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
               </div>
-            </div>
+            </section>
           )}
 
           {/* ========================================================================= */}

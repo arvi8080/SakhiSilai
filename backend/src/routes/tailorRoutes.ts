@@ -7,6 +7,8 @@ import { AuthenticatedRequest, asyncHandler, requireAuth, requireRole } from '..
 import type { DesignCatalogItem, TailorProfile } from '../types/index.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
 import { TailorDesign } from '../models/TailorDesign.js';
+import { Service } from '../models/Domain.js';
+import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
 
 export const tailorRouter = Router();
 
@@ -14,6 +16,7 @@ const designInputSchema = z.object({
   title: z.string().trim().min(2).max(100),
   categoryId: z.string().trim().min(1).max(100).optional(),
   categoryName: z.string().trim().min(1).max(100).optional(),
+  serviceId: z.string().regex(/^[a-f0-9]{24}$/i).optional(),
   image: z.string().max(80_000).refine(value =>
     /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) || /^https:\/\//i.test(value),
     'Choose a valid image under 55 KB or provide an HTTPS image URL'
@@ -24,6 +27,7 @@ const designInputSchema = z.object({
 }).strict();
 
 interface ProfileUser {
+  _id?: unknown;
   name: string;
   phone: string;
   role: string;
@@ -71,6 +75,7 @@ function toDesignCatalogItem(design: DesignCatalogItem, tailorName: string): Des
     tailorName,
     categoryId: design.categoryId,
     categoryName: design.categoryName,
+    ...(design.serviceId ? { serviceId: String(design.serviceId) } : {}),
     title: design.title,
     titleHi: design.titleHi,
     image: design.image,
@@ -326,12 +331,27 @@ tailorRouter.post('/:id/designs', requireAuth, requireRole('tailor'), asyncHandl
   }
 
   const categoryName = input.categoryName || 'Custom Design';
+  if (input.serviceId) {
+    const [service, sakhiPrice] = await Promise.all([
+      Service.findOne({ _id: input.serviceId, isActive: true }).lean(),
+      SakhiServicePrice.findOne({ sakhi: profile.user._id, service: input.serviceId, isActive: true }).lean()
+    ]);
+    const price = Number(sakhiPrice?.price);
+    if (
+      !service || !sakhiPrice || !Number.isFinite(price) || price <= 0 ||
+      price < Number(service.priceMin) || price > Number(service.priceMax)
+    ) {
+      res.status(400).json({ success: false, message: 'Choose one of your active services with a valid rate.', code: 'SAKHI_SERVICE_UNAVAILABLE' });
+      return;
+    }
+  }
   const design = await TailorDesign.create({
     id: `d_${randomUUID()}`,
     tailorId: String(profile._id),
     tailorName: profile.user.name,
     categoryId: input.categoryId || (categoryName.toLowerCase().includes('blouse') ? 'blouse' : 'custom'),
     categoryName,
+    serviceId: input.serviceId,
     title: input.title,
     image: input.image,
     price: input.price,
@@ -344,6 +364,43 @@ tailorRouter.post('/:id/designs', requireAuth, requireRole('tailor'), asyncHandl
     message: 'Design added to catalog',
     data: toDesignCatalogItem(design.toObject(), profile.user.name)
   });
+}));
+
+tailorRouter.patch('/:id/designs/:designId/service', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
+  const { id, designId } = req.params;
+  const auth = (req as AuthenticatedRequest).auth!;
+  const input = z.object({ serviceId: z.string().regex(/^[a-f0-9]{24}$/i).nullable() }).strict().parse(req.body);
+  const profile = await SakhiProfile.findOne({ _id: id, user: auth.userId, isApproved: true })
+    .populate('user', 'name role isActive isBlocked')
+    .lean();
+  if (!isActiveApprovedProfile(profile)) {
+    res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
+    return;
+  }
+  if (input.serviceId) {
+    const [service, sakhiPrice] = await Promise.all([
+      Service.findOne({ _id: input.serviceId, isActive: true }).lean(),
+      SakhiServicePrice.findOne({ sakhi: auth.userId, service: input.serviceId, isActive: true }).lean()
+    ]);
+    const price = Number(sakhiPrice?.price);
+    if (
+      !service || !sakhiPrice || !Number.isFinite(price) || price <= 0 ||
+      price < Number(service.priceMin) || price > Number(service.priceMax)
+    ) {
+      res.status(400).json({ success: false, message: 'Choose one of your active services with a valid rate.', code: 'SAKHI_SERVICE_UNAVAILABLE' });
+      return;
+    }
+  }
+  const design = await TailorDesign.findOneAndUpdate(
+    { id: designId, tailorId: id },
+    { $set: { serviceId: input.serviceId } },
+    { new: true, runValidators: true }
+  );
+  if (!design) {
+    res.status(404).json({ success: false, message: 'Design or tailor profile not found' });
+    return;
+  }
+  res.json({ success: true, data: toDesignCatalogItem(design.toObject(), profile.user.name) });
 }));
 
 // DELETE /api/tailors/:id/designs/:designId

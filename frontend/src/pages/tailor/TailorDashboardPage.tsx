@@ -5,7 +5,11 @@ import { useLanguage } from '../../context/LanguageContext';
 import { ProfilePhotoControl } from '../../components/common/ProfilePhotoControl';
 import { imageSource } from '../../utils/imageSource';
 import { profileImageFileToDataUrl } from '../../utils/profileImage';
-import { authenticatedFetch, API_BASE_URL } from '../../services/api';
+import {
+  fetchMyServicePricesApi,
+  saveMyServicePricesApi,
+  type SakhiServicePriceOption
+} from '../../services/api';
 
 import {
   Scissors,
@@ -28,38 +32,53 @@ interface TailorDashboardPageProps {
 }
 
 export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
-  const { tailors, designs, orders, customRequests, updateOrderStatus, updateTailorAvailability, updateTailorCapacity, updateTailorProfile, addTailorGalleryImage, deleteTailorGalleryImage, addDesign, deleteDesign, submitQuoteOffer } = useData();
+  const { tailors, designs, orders, customRequests, updateOrderStatus, updateTailorAvailability, updateTailorCapacity, updateTailorProfile, addTailorGalleryImage, deleteTailorGalleryImage, addDesign, updateDesignService, deleteDesign, submitQuoteOffer } = useData();
   const { currentUser } = useAuth();
   const { lang, t } = useLanguage();
 
   const [activeTabSub, setActiveTabSub] = useState<'requests' | 'active' | 'catalog' | 'prices' | 'earnings'>('requests');
-  const [servicePrices, setServicePrices] = useState<any[]>([]);
+  const [servicePrices, setServicePrices] = useState<Array<Omit<SakhiServicePriceOption, 'price'> & { price: number | string | null }>>([]);
   const [pricesLoaded, setPricesLoaded] = useState(false);
   const [priceMessage, setPriceMessage] = useState('');
+  const [isLoadingPrices, setIsLoadingPrices] = useState(false);
+  const [isSavingPrices, setIsSavingPrices] = useState(false);
+  const [designLinkError, setDesignLinkError] = useState('');
+  const [savingDesignLinkId, setSavingDesignLinkId] = useState<string | null>(null);
 
   const loadServicePrices = async () => {
-    const response = await authenticatedFetch(`${API_BASE_URL}/sakhis/me/prices`);
-    const body = await response.json();
-    if (response.ok) {
-      setServicePrices(body.data || []);
+    setIsLoadingPrices(true);
+    setPriceMessage('');
+    try {
+      const prices = await fetchMyServicePricesApi();
+      setServicePrices(prices);
       setPricesLoaded(true);
-    } else {
-      setPriceMessage(body.message || 'Could not load prices');
+    } catch (error) {
+      setPriceMessage(error instanceof Error ? error.message : 'Could not load prices');
+    } finally {
+      setIsLoadingPrices(false);
     }
   };
 
   const saveServicePrices = async () => {
-    const response = await authenticatedFetch(`${API_BASE_URL}/sakhis/me/prices`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        prices: servicePrices
-          .filter((item: any) => item.price !== null)
-          .map((item: any) => ({ serviceId: item.serviceId, price: Number(item.price), isActive: Boolean(item.isActive), estimatedDays: item.estimatedDays }))
-      })
-    });
-    const body = await response.json();
-    setPriceMessage(response.ok ? 'Prices saved.' : (body.message || 'Could not save prices.'));
+    const prices = servicePrices
+      .filter(item => item.price !== null && item.price !== '')
+      .map(item => ({ serviceId: item.id, price: Number(item.price), isActive: item.isActive, estimatedDays: item.estimatedDays }));
+    if (!prices.length || prices.some(item => !Number.isFinite(item.price) || item.price <= 0)) {
+      setPriceMessage('Enter a valid rate for each service you want to configure.');
+      return;
+    }
+    setIsSavingPrices(true);
+    setPriceMessage('');
+    try {
+      await saveMyServicePricesApi(prices);
+      setServicePrices(await fetchMyServicePricesApi());
+      setPricesLoaded(true);
+      setPriceMessage('Service prices saved.');
+    } catch (error) {
+      setPriceMessage(error instanceof Error ? error.message : 'Could not save prices.');
+    } finally {
+      setIsSavingPrices(false);
+    }
   };
   const [showAddDesignModal, setShowAddDesignModal] = useState(false);
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
@@ -113,10 +132,11 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
 
   // New Design Form
   const [designTitle, setDesignTitle] = useState('');
-  const [designPrice, setDesignPrice] = useState<number>(450);
+  const [designPrice, setDesignPrice] = useState<number | ''>('');
   const [designDays, setDesignDays] = useState<number>(3);
   const [designDesc, setDesignDesc] = useState('');
   const [designCategory, setDesignCategory] = useState('Blouse Stitching');
+  const [designServiceId, setDesignServiceId] = useState('');
   const [designImage, setDesignImage] = useState('');
   const [designImageError, setDesignImageError] = useState('');
   const [isPreparingDesignImage, setIsPreparingDesignImage] = useState(false);
@@ -153,6 +173,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
 
   const tailorDesigns = designs.filter(d => d.tailorId === tailor.id);
   const tailorGalleryImages = tailor.galleryImages || [];
+  const activeServicePrices = servicePrices.filter(item => item.isActive && Number(item.price) > 0);
 
   const handleAddGalleryImage = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
@@ -195,6 +216,10 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
       setDesignImageError(lang === 'hi' ? 'डिज़ाइन फोटो चुनें या उसका URL दर्ज करें।' : 'Choose a design photo or enter its URL.');
       return;
     }
+    if (typeof designPrice !== 'number' || !Number.isFinite(designPrice) || designPrice <= 0) {
+      setDesignSaveError('Enter a valid final design price in INR.');
+      return;
+    }
 
     const submitter = (e.nativeEvent as SubmitEvent).submitter;
     const keepAdding = submitter instanceof HTMLButtonElement && submitter.dataset.addAnother === 'true';
@@ -208,16 +233,18 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
       'Custom Design': 'custom'
     };
     const normalizedCategory = designCategory.trim();
+    const linkedService = servicePrices.find(item => item.id === designServiceId && item.isActive && Number(item.price) > 0);
     try {
       setDesignSaveError('');
       await addDesign({
         tailorId: tailor.id,
         tailorName: tailor.name,
-        categoryId: categoryIds[normalizedCategory] || Object.entries(categoryIds).find(([name]) => name.toLowerCase() === normalizedCategory.toLowerCase())?.[1] || 'custom',
-        categoryName: normalizedCategory || 'Custom Design',
+        categoryId: linkedService?.category || categoryIds[normalizedCategory] || Object.entries(categoryIds).find(([name]) => name.toLowerCase() === normalizedCategory.toLowerCase())?.[1] || 'custom',
+        categoryName: linkedService?.nameEn || normalizedCategory || 'Custom Design',
+        ...(linkedService ? { serviceId: linkedService.id } : {}),
         title: designTitle || (lang === 'hi' ? 'विशेष सिलाई डिज़ाइन' : 'Custom Designer Style'),
         image: designImage.trim(),
-        price: Number(designPrice) || 400,
+        price: designPrice,
         estDays: Number(designDays) || 3,
         description: designDesc || (lang === 'hi' ? 'उच्च गुणवत्ता सिलाई, परफेक्ट फिटिंग और सुंदर फिनिशिंग।' : 'High quality custom stitching with perfect fitting.'),
         isAvailable: true
@@ -228,7 +255,21 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
     }
     setDesignTitle('');
     setDesignDesc('');
+    setDesignPrice('');
+    setDesignServiceId('');
     if (!keepAdding) setShowAddDesignModal(false);
+  };
+
+  const handleDesignServiceChange = async (designId: string, serviceId: string) => {
+    setDesignLinkError('');
+    setSavingDesignLinkId(designId);
+    try {
+      await updateDesignService(tailor.id, designId, serviceId || null);
+    } catch (error) {
+      setDesignLinkError(error instanceof Error ? error.message : 'Could not link the design to this service.');
+    } finally {
+      setSavingDesignLinkId(null);
+    }
   };
 
   const handleSaveProfile = (e: React.FormEvent) => {
@@ -404,7 +445,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
         </button>
 
         <button
-          onClick={() => setActiveTabSub('catalog')}
+          onClick={() => { setActiveTabSub('catalog'); if (!pricesLoaded) void loadServicePrices(); }}
           className={`pb-3 border-b-2 transition flex items-center gap-2 whitespace-nowrap ${
             activeTabSub === 'catalog' ? 'border-[#1B4D3E] text-[#1B4D3E]' : 'border-transparent text-stone-500'
           }`}
@@ -436,16 +477,27 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
       {activeTabSub === 'prices' && (
         <section className="space-y-5">
           <h2 className="text-2xl font-black">{lang === 'hi' ? 'मेरी दरें' : lang === 'mr' ? 'माझे दर' : 'My prices'}</h2>
+          <p className="text-sm text-stone-600">Choose platform services, set your own rate in INR, and activate only the services you currently offer.</p>
           {priceMessage && <p className="text-sm font-bold text-[#1B4D3E]" role="status">{priceMessage}</p>}
-          <div className="grid gap-4 md:grid-cols-2">
+          {isLoadingPrices ? (
+            <p role="status" className="rounded-xl bg-white p-5 text-sm text-stone-600">Loading service catalog…</p>
+          ) : servicePrices.length === 0 ? (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+              No active platform stitching services are configured yet. Ask an administrator to add the service catalog before setting your rates.
+            </p>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
             {servicePrices.map((item, index) => (
-              <article key={item.serviceId} className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
-                <h3 className="font-black">{lang === 'hi' ? item.name?.hi : lang === 'mr' ? item.name?.mr : item.name?.en}</h3>
+              <article key={item.id} className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
+                <h3 className="font-black">{lang === 'hi' ? item.nameHi : item.nameEn}</h3>
                 <p className="text-sm text-stone-600">Allowed: ₹{item.priceMin}–₹{item.priceMax}</p>
                 <label className="block text-sm font-bold">Price (₹)
                   <input
                     inputMode="numeric"
                     type="number"
+                    min={item.priceMin ?? 1}
+                    max={item.priceMax ?? 100000}
+                    step="0.01"
                     value={item.price ?? ''}
                     onChange={event => setServicePrices(current => current.map((row, rowIndex) => rowIndex === index ? { ...row, price: event.target.value } : row))}
                     className="mt-2 min-h-12 w-full rounded-xl border border-stone-300 px-4 text-lg"
@@ -462,10 +514,13 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                 </label>
               </article>
             ))}
-          </div>
-          <button type="button" onClick={() => void saveServicePrices()} className="min-h-12 rounded-xl bg-[#1B4D3E] px-6 font-black text-white">
-            {lang === 'hi' ? 'सेव करें' : 'Save'}
-          </button>
+            </div>
+          )}
+          {servicePrices.length > 0 && (
+            <button type="button" onClick={() => void saveServicePrices()} disabled={isLoadingPrices || isSavingPrices} className="min-h-12 rounded-xl bg-[#1B4D3E] px-6 font-black text-white disabled:opacity-50">
+              {isSavingPrices ? 'Saving…' : lang === 'hi' ? 'सेव करें' : 'Save prices'}
+            </button>
+          )}
         </section>
       )}
 
@@ -791,7 +846,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
 
                 <div className="p-4 bg-stone-50 border-t border-stone-100 flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] text-stone-400 font-bold block">{lang === 'hi' ? 'सिलाई दर' : 'Stitching Rate'}</span>
+                    <span className="text-[10px] text-stone-400 font-bold block">{lang === 'hi' ? 'अंतिम डिज़ाइन मूल्य' : 'Final design price'}</span>
                     <span className="font-black text-lg text-[#E91E63]">₹{d.price}</span>
                   </div>
                   <div className="text-right">
@@ -799,9 +854,25 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                     <span className="font-extrabold text-xs text-stone-800">~{d.estDays} {lang === 'hi' ? 'दिन' : 'Days'}</span>
                   </div>
                 </div>
+                <div className="space-y-2 border-t border-stone-100 p-4">
+                  <label htmlFor={`design-service-${d.id}`} className="block text-[10px] font-bold text-stone-600">Linked active stitching service</label>
+                  <select
+                    id={`design-service-${d.id}`}
+                    value={d.serviceId || ''}
+                    disabled={savingDesignLinkId === d.id}
+                    onChange={event => void handleDesignServiceChange(d.id, event.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2 text-xs"
+                  >
+                    <option value="">Design price only (no linked service)</option>
+                    {activeServicePrices.map(item => (
+                      <option key={item.id} value={item.id}>{item.nameEn} — ₹{item.price}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ))}
           </div>
+          {designLinkError && <p role="alert" className="text-xs font-semibold text-red-700">{designLinkError}</p>}
         </div>
       )}
 
@@ -890,7 +961,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                 {lang === 'hi' ? 'नया सिलाई डिज़ाइन जोड़ें' : 'Add New Design Catalog'}
               </h3>
               <p className="text-xs text-stone-500">
-                {lang === 'hi' ? 'डिज़ाइन का नाम, फोटो, सिलाई दर और विवरण भरें' : 'Enter design title, photo, stitching price & description'}
+                {lang === 'hi' ? 'डिज़ाइन का नाम, फोटो, अंतिम मूल्य और विवरण भरें' : 'Enter design title, photo, final price & description'}
               </p>
             </div>
 
@@ -909,6 +980,28 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                   className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3 text-sm text-[#2A1B3D]"
                   required
                 />
+              </div>
+
+              <div>
+                <label htmlFor="newDesignService" className="block text-stone-700 mb-1">Related active stitching service</label>
+                <select
+                  id="newDesignService"
+                  value={designServiceId}
+                  onChange={event => {
+                    const selected = activeServicePrices.find(item => item.id === event.target.value);
+                    setDesignServiceId(event.target.value);
+                    if (selected) setDesignCategory(selected.nameEn);
+                  }}
+                  className="w-full rounded-2xl border border-stone-200 bg-stone-50 p-3 text-xs"
+                >
+                  <option value="">No linked service — use this design's final price</option>
+                  {activeServicePrices.map(item => (
+                    <option key={item.id} value={item.id}>{item.nameEn} — ₹{item.price}</option>
+                  ))}
+                </select>
+                {activeServicePrices.length === 0 && (
+                  <p className="mt-1 text-[10px] font-medium text-stone-500">Configure an active service and rate in My prices first.</p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -938,19 +1031,23 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
 
                 <div>
                   <label htmlFor="newDesignPrice" className="block text-stone-700 mb-1">
-                    {lang === 'hi' ? 'सिलाई दर (Price ₹)' : 'Stitching Rate (₹)'}
+                    {lang === 'hi' ? 'अंतिम डिज़ाइन मूल्य (₹)' : 'Final design price (₹)'}
                   </label>
                   <input
                     id="newDesignPrice"
                     name="newDesignPrice"
                     type="number"
+                    min="1"
+                    max="100000"
+                    step="0.01"
                     value={designPrice}
-                    onChange={e => setDesignPrice(Number(e.target.value))}
+                    onChange={e => setDesignPrice(e.target.value === '' ? '' : Number(e.target.value))}
                     className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3 text-xs text-[#2A1B3D]"
                     required
                   />
                 </div>
               </div>
+              <p className="text-[10px] font-medium text-stone-500">A saved design price is the final per-piece price. It replaces the linked service rate; it is not added to it.</p>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

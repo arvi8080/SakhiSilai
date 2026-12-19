@@ -99,13 +99,6 @@ async function calculateOrderPricing(input: {
   deliveryPincode: string;
   items: Array<z.infer<typeof orderItemSchema>>;
 }) {
-  const service = input.serviceId
-    ? await Service.findOne({ _id: input.serviceId, isActive: true }).lean()
-    : null;
-  if (input.serviceId && !service) {
-    throw new OrderPricingError('Service not found or inactive.', 404, 'SERVICE_NOT_FOUND');
-  }
-
   const profile = await SakhiProfile.findOne({ _id: input.sakhiId, isApproved: true }).lean();
   if (!profile || !profile.servicePincodes?.includes(input.deliveryPincode)) {
     throw new OrderPricingError('This Sakhi does not serve the order pincode.', 400, 'SAKHI_PINCODE_MISMATCH');
@@ -140,16 +133,32 @@ async function calculateOrderPricing(input: {
   if (designsById.size !== new Set(designIds).size) {
     throw new OrderPricingError('A selected design is unavailable for this tailor.', 400, 'DESIGN_UNAVAILABLE');
   }
+
+  const linkedServiceIds = [...new Set(designs
+    .map(design => design.serviceId ? String(design.serviceId) : '')
+    .filter(Boolean))];
+  if (linkedServiceIds.length > 1 || (
+    input.serviceId && linkedServiceIds.some(serviceId => serviceId !== input.serviceId)
+  )) {
+    throw new OrderPricingError('The selected service does not match this design.', 400, 'DESIGN_SERVICE_MISMATCH');
+  }
+  const serviceId = input.serviceId || linkedServiceIds[0];
+  const service = serviceId
+    ? await Service.findOne({ _id: serviceId, isActive: true }).lean()
+    : null;
+  if (serviceId && !service) {
+    throw new OrderPricingError('Service not found or inactive.', 404, 'SERVICE_NOT_FOUND');
+  }
   if (!service && designIds.length !== input.items.length) {
     throw new OrderPricingError('Select a design or an active stitching service with a current rate.', 400, 'PRICE_UNAVAILABLE');
   }
 
-  let sakhiPrice: any = null;
-  let stitchingRate: number;
+  let sakhiPrice = null;
+  let stitchingRate: number | null = null;
   if (service) {
     const min = Number(service.priceMin);
     const max = Number(service.priceMax);
-    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || min > max) {
       throw new OrderPricingError('This service does not have a valid price range.', 400, 'PRICE_UNAVAILABLE');
     }
     sakhiPrice = await SakhiServicePrice.findOne({
@@ -164,34 +173,45 @@ async function calculateOrderPricing(input: {
     if (stitchingRate < min || stitchingRate > max) {
       throw new OrderPricingError(`Allowed range is ₹${min}–₹${max}.`, 400, 'SAKHI_PRICE_OUT_OF_BAND');
     }
-  } else {
-    stitchingRate = Number(profile.startingPrice);
-    if (!Number.isFinite(stitchingRate) || stitchingRate <= 0) {
-      throw new OrderPricingError('This Sakhi does not have a valid stitching rate.', 400, 'PRICE_UNAVAILABLE');
+    for (const design of designs) {
+      if (!design.serviceId && design.categoryId.toLowerCase() !== service.category.toLowerCase()) {
+        throw new OrderPricingError('The selected service does not match this design category.', 400, 'DESIGN_SERVICE_MISMATCH');
+      }
     }
   }
 
-  let totalQuantity = 0;
-  let designAdjustment = 0;
-  for (const item of input.items) {
-    totalQuantity += item.quantity;
-    if (item.designId) {
-      const designPrice = Number(designsById.get(item.designId)?.price);
-      if (!Number.isFinite(designPrice) || designPrice <= 0) {
-        throw new OrderPricingError('The selected design does not have a valid price.', 400, 'PRICE_UNAVAILABLE');
-      }
-      designAdjustment += Math.max(0, designPrice - stitchingRate) * item.quantity;
+  let totalAmount = 0;
+  const pricedItems = input.items.map(item => {
+    const design = item.designId ? designsById.get(item.designId) : undefined;
+    const designPrice = design ? Number(design.price) : null;
+    if (design && (!Number.isFinite(designPrice) || Number(designPrice) <= 0)) {
+      throw new OrderPricingError('The selected design does not have a valid price.', 400, 'PRICE_UNAVAILABLE');
     }
+    if (!design && (!Number.isFinite(stitchingRate) || Number(stitchingRate) <= 0)) {
+      throw new OrderPricingError('This Sakhi has no valid active price for the selected service.', 400, 'PRICE_UNAVAILABLE');
+    }
+    const unitPrice = design ? Number(designPrice) : Number(stitchingRate);
+    totalAmount += unitPrice * item.quantity;
+    return { ...item, unitPrice };
+  });
+
+  const firstDesign = input.items[0].designId ? designsById.get(input.items[0].designId) : undefined;
+  if (stitchingRate === null) {
+    stitchingRate = firstDesign ? Number(firstDesign.price) : Number(profile.startingPrice);
   }
-  const totalAmount = stitchingRate * totalQuantity + designAdjustment;
+  if (!Number.isFinite(stitchingRate) || stitchingRate <= 0) {
+    throw new OrderPricingError('A valid stitching rate is unavailable.', 400, 'PRICE_UNAVAILABLE');
+  }
   if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
     throw new OrderPricingError('A valid order price is unavailable.', 400, 'PRICE_UNAVAILABLE');
   }
 
+  const designPrice = firstDesign ? Number(firstDesign.price) : null;
+  const designAdjustment = 0;
+
   const commissionPercent = await getCommissionPercent();
   const commissionAmount = Math.round((totalAmount * commissionPercent / 100 + Number.EPSILON) * 100) / 100;
   const sakhiAmount = Math.round((totalAmount - commissionAmount) * 100) / 100;
-  const firstDesign = input.items[0].designId ? designsById.get(input.items[0].designId) : undefined;
 
   return {
     profile,
@@ -199,7 +219,10 @@ async function calculateOrderPricing(input: {
     sakhiPrice,
     serviceName: service?.name?.en || firstDesign?.categoryName || '',
     stitchingRate,
+    designPrice,
+    pricingRule: designPrice !== null ? 'design-price-overrides-service' : 'sakhi-service-rate',
     designAdjustment,
+    items: pricedItems,
     totalAmount,
     commissionPercent,
     commissionAmount,
@@ -282,6 +305,8 @@ orderRouter.get('/quote', requireRole('customer'), asyncHandler(async (req, res)
         serviceName: pricing.serviceName,
         designId: input.designId ?? null,
         stitchingRate: pricing.stitchingRate,
+        designPrice: pricing.designPrice,
+        pricingRule: pricing.pricingRule,
         designAdjustment: pricing.designAdjustment,
         totalAmount: pricing.totalAmount,
         commissionPercent: pricing.commissionPercent,
@@ -351,11 +376,11 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
     sakhi: profile._id,
     service: pricing.service?._id ?? null,
     deliveryPincode: input.deliveryPincode,
-    unitPrice: pricing.stitchingRate,
+    unitPrice: pricing.items[0]?.unitPrice ?? pricing.stitchingRate,
     designAdjustment: pricing.designAdjustment,
-    pricingSource: pricing.service ? 'sakhi-service-price' : 'sakhi-profile-design',
+    pricingSource: pricing.designPrice !== null ? 'sakhi-design-price' : 'sakhi-service-price',
     sakhiServicePrice: pricing.sakhiPrice?._id,
-    items: input.items,
+    items: pricing.items,
     measurements: input.measurements,
     fabricProvidedBy: input.fabricProvidedBy,
     referenceImages: input.referenceImages,

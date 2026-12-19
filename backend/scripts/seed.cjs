@@ -44,7 +44,7 @@ async function main() {
     {},
     {
       $setOnInsert: {
-        percent: Number(process.env.COMMISSION_PERCENT || 5),
+        percent: 0,
         createdAt: new Date()
       }
     },

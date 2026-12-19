@@ -5,7 +5,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import type { FabricHandoverMethod, Order, OrderPlacementInput, TailorProfile } from '../../types';
 import { PaymentModal } from '../../components/PaymentModal';
 import { imageSource } from '../../utils/imageSource';
-import { fetchOrderableServicesApi, fetchOrderQuoteApi, type OrderableService, type OrderPriceQuote } from '../../services/api';
+import { fetchSakhiServicesApi, fetchOrderQuoteApi, type OrderableService, type OrderPriceQuote } from '../../services/api';
 import {
   Scissors,
   MapPin,
@@ -98,6 +98,11 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
   const activeDesign = designs.find(d => d.id === selectedDesignId) || selectedDesign;
   const price = orderQuote?.totalAmount ?? null;
   const selectedService = orderableServices.find(service => service.id === selectedServiceId);
+  const compatibleServices = activeDesign
+    ? orderableServices.filter(service => activeDesign.serviceId
+      ? service.id === activeDesign.serviceId
+      : service.category.toLowerCase() === activeDesign.categoryId.toLowerCase())
+    : orderableServices;
   const isDesignPricingSelection = selectedServiceId.startsWith('design:');
   const isSameVillage = tailor.village.toLowerCase() === selectedVillage.toLowerCase();
 
@@ -106,7 +111,7 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
 
   useEffect(() => {
     let active = true;
-    fetchOrderableServicesApi()
+    fetchSakhiServicesApi(tailor.id)
       .then(services => {
         if (!active) return;
         setOrderableServices(services);
@@ -118,12 +123,13 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
         if (active) setIsLoadingServices(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [tailor.id]);
 
   useEffect(() => {
     if (isLoadingServices || serviceCatalogError) return;
-    const category = activeDesign?.categoryId.toLowerCase();
-    const categoryMatch = orderableServices.find(service => service.category.toLowerCase() === category);
+    const categoryMatch = activeDesign
+      ? compatibleServices[0]
+      : undefined;
     const designOption = activeDesign && !categoryMatch
       ? `design:${activeDesign.id}`
       : '';
@@ -133,7 +139,7 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
       if (current && orderableServices.some(service => service.id === current)) return current;
       return recommended;
     });
-  }, [isLoadingServices, serviceCatalogError, orderableServices, activeDesign?.categoryId, activeDesign?.id]);
+  }, [isLoadingServices, serviceCatalogError, orderableServices, activeDesign?.categoryId, activeDesign?.id, activeDesign?.serviceId]);
 
   useEffect(() => {
     if (!selectedServiceId || !/^\d{6}$/.test(deliveryPincode)) {
@@ -312,7 +318,7 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
                   <img src={imageSource(d.image)} alt={d.title} className="w-14 h-16 rounded-xl object-cover" />
                   <div className="flex-1">
                     <h4 className="font-bold text-xs text-stone-900">{lang === 'hi' ? (d.titleHi || d.title) : d.title}</h4>
-                    <p className="text-[10px] text-stone-500 mt-0.5">Design reference • {d.estDays} Days</p>
+                    <p className="text-[10px] text-stone-500 mt-0.5">Saved final price ₹{d.price} • {d.estDays} Days</p>
                   </div>
                   {selectedDesignId === d.id && <CheckCircle2 className="w-5 h-5 text-[#D9534F]" />}
                 </div>
@@ -333,12 +339,9 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
                 className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-xs font-medium"
               >
                 <option value="">{isLoadingServices ? 'Loading services…' : 'Choose a stitching service'}</option>
-                {orderableServices.map(service => (
+                {compatibleServices.map(service => (
                   <option key={service.id} value={service.id}>
-                    {lang === 'hi' ? service.nameHi : service.nameEn}
-                    {service.priceMin !== null && service.priceMax !== null
-                      ? ` (range ₹${service.priceMin}–₹${service.priceMax})`
-                      : ' (rate will be verified)'}
+                    {lang === 'hi' ? service.nameHi : service.nameEn} — ₹{service.price}
                   </option>
                 ))}
                 {isDesignPricingSelection && activeDesign && (
@@ -349,7 +352,7 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
               </select>
               {!isLoadingServices && !serviceCatalogError && orderableServices.length === 0 && activeDesign && (
                 <p className="text-[10px] text-stone-500">
-                  No active service catalog is configured. You can request this tailor’s saved design using the MongoDB profile and design prices.
+                  This Sakhi has no active service rates configured. A saved design can still be ordered at its stored final price.
                 </p>
               )}
               {serviceCatalogError && <p role="alert" className="text-xs font-semibold text-red-700">{serviceCatalogError}</p>}
@@ -357,9 +360,19 @@ const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
               {orderQuote && (
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl bg-stone-50 p-3 text-xs">
                   <dt>Stitching service</dt><dd className="text-right font-semibold">{orderQuote.serviceName}</dd>
-                  <dt>Tailor&apos;s stitching rate</dt><dd className="text-right font-semibold">₹{orderQuote.stitchingRate}</dd>
-                  <dt>Design-related additional charge</dt><dd className="text-right font-semibold">₹{orderQuote.designAdjustment}</dd>
+                  {orderQuote.serviceId && (
+                    <>
+                      <dt>Tailor&apos;s active service rate</dt><dd className="text-right font-semibold">₹{orderQuote.stitchingRate}</dd>
+                    </>
+                  )}
+                  {orderQuote.designPrice !== null && (
+                    <>
+                      <dt>Design price (final; replaces service rate)</dt><dd className="text-right font-semibold">₹{orderQuote.designPrice}</dd>
+                    </>
+                  )}
                   <dt className="font-bold">Final total</dt><dd className="text-right font-black">₹{orderQuote.totalAmount}</dd>
+                  <dt>Platform commission ({orderQuote.commissionPercent}%)</dt><dd className="text-right font-semibold">₹{orderQuote.commissionAmount}</dd>
+                  <dt className="font-bold">Sakhi payout</dt><dd className="text-right font-black">₹{orderQuote.sakhiAmount}</dd>
                 </dl>
               )}
             </div>

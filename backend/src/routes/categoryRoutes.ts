@@ -15,22 +15,37 @@ const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20)
 });
-const serviceSchema = z.object({
+const serviceFields = {
   name: z.object({
     hi: z.string().trim().min(1).max(100),
     en: z.string().trim().min(1).max(100),
     mr: z.string().trim().min(1).max(100)
-  }),
+  }).strict(),
   category: z.string().trim().min(1).max(100),
-  priceMin: z.number().finite().min(0).max(100000),
-  priceMax: z.number().finite().min(0).max(100000),
-  description: z.object({ hi: z.string(), en: z.string(), mr: z.string() }).optional(),
+  priceMin: z.number().finite().min(1).max(100000),
+  priceMax: z.number().finite().min(1).max(100000),
+  description: z.object({ hi: z.string(), en: z.string(), mr: z.string() }).strict().optional(),
   estimatedDays: z.number().int().min(1).max(365),
   isActive: z.boolean().optional()
-}).refine(value => value.priceMin <= value.priceMax, {
+};
+const serviceSchema = z.object(serviceFields).strict().refine(value => value.priceMin <= value.priceMax, {
   message: 'priceMax must be greater than or equal to priceMin',
   path: ['priceMax']
 });
+const serviceUpdateSchema = z.object({
+  name: serviceFields.name.optional(),
+  category: serviceFields.category.optional(),
+  priceMin: serviceFields.priceMin.optional(),
+  priceMax: serviceFields.priceMax.optional(),
+  description: serviceFields.description,
+  estimatedDays: serviceFields.estimatedDays.optional(),
+  isActive: serviceFields.isActive
+}).strict()
+  .refine(value => Object.keys(value).length > 0, 'At least one service field is required')
+  .refine(value => value.priceMin === undefined || value.priceMax === undefined || value.priceMin <= value.priceMax, {
+    message: 'priceMax must be greater than or equal to priceMin',
+    path: ['priceMax']
+  });
 
 const publicSakhisSchema = z.object({ pincode: z.string().regex(/^\d{6}$/) });
 const publicSakhiLimit = rateLimit(60, 60_000);
@@ -102,9 +117,29 @@ categoryRouter.post('/', requireAuth, requireRole('admin'), asyncHandler(async (
 }));
 
 categoryRouter.patch('/:id', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
-  const input = serviceSchema.partial().parse(req.body);
-  if (input.priceMin !== undefined && input.priceMax !== undefined && input.priceMin > input.priceMax) {
+  const input = serviceUpdateSchema.parse(req.body);
+  const current = await Service.findById(req.params.id).lean();
+  if (!current) {
+    res.status(404).json({ success: false, message: 'Service not found.', code: 'NOT_FOUND' });
+    return;
+  }
+  const priceMin = input.priceMin ?? Number(current.priceMin);
+  const priceMax = input.priceMax ?? Number(current.priceMax);
+  if (priceMin > priceMax) {
     res.status(400).json({ success: false, message: 'priceMax must be greater than or equal to priceMin', code: 'INVALID_PRICE_BAND' });
+    return;
+  }
+  const outOfBandPrice = await SakhiServicePrice.exists({
+    service: current._id,
+    isActive: true,
+    $or: [{ price: { $lt: priceMin } }, { price: { $gt: priceMax } }]
+  });
+  if (outOfBandPrice) {
+    res.status(409).json({
+      success: false,
+      message: 'Active Sakhi rates fall outside this price band. Ask those Sakhis to update or deactivate their rates first.',
+      code: 'ACTIVE_SAKHI_RATES_OUT_OF_BAND'
+    });
     return;
   }
   const service = await Service.findByIdAndUpdate(req.params.id, { $set: input }, { new: true, runValidators: true });
@@ -112,6 +147,8 @@ categoryRouter.patch('/:id', requireAuth, requireRole('admin'), asyncHandler(asy
     res.status(404).json({ success: false, message: 'Service not found.', code: 'NOT_FOUND' });
     return;
   }
+  const auth = (req as AuthenticatedRequest).auth!;
+  await writeAudit({ actor: auth.userId, action: 'service.update', entity: 'Service', entityId: String(service._id), ip: req.ip });
   res.json({ success: true, data: service });
 }));
 
@@ -121,11 +158,17 @@ categoryRouter.delete('/:id', requireAuth, requireRole('admin'), asyncHandler(as
     res.status(404).json({ success: false, message: 'Service not found.', code: 'NOT_FOUND' });
     return;
   }
+  const auth = (req as AuthenticatedRequest).auth!;
+  await writeAudit({ actor: auth.userId, action: 'service.deactivate', entity: 'Service', entityId: String(service._id), ip: req.ip });
   res.json({ success: true, data: service });
 }));
 
 categoryRouter.put('/commission', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
   const input = z.object({ percent: z.number().finite().min(0).max(100) }).parse(req.body);
+  if (input.percent !== 0) {
+    res.status(400).json({ success: false, message: 'Platform commission is fixed at 0%.', code: 'COMMISSION_FIXED_AT_ZERO' });
+    return;
+  }
   const auth = (req as AuthenticatedRequest).auth!;
   await CommissionConfig.create({ percent: input.percent, updatedBy: auth.userId });
   await writeAudit({ actor: auth.userId, action: 'commission.update', entity: 'CommissionConfig', entityId: 'default', ip: req.ip, meta: { percent: input.percent } });

@@ -11,8 +11,8 @@ const serviceSchema = new Schema({
   category: { type: String, required: true, index: true },
   description: { type: localizedSchema, default: undefined },
   basePrice: { type: Number, min: 0 },
-  priceMin: { type: Number, min: 0 },
-  priceMax: { type: Number, min: 0 },
+  priceMin: { type: Number, min: 1 },
+  priceMax: { type: Number, min: 1 },
   estimatedDays: { type: Number, required: true, min: 1 },
   isActive: { type: Boolean, default: true, index: true }
 }, { timestamps: true });

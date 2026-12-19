@@ -159,6 +159,56 @@ sakhiRouter.patch('/me', requireAuth, requireRole('sakhi', 'tailor'), asyncHandl
   res.json({ success: true, data: profile });
 }));
 
+sakhiRouter.get('/:id/services', asyncHandler(async (req, res) => {
+  const profile = await SakhiProfile.findOne({ _id: req.params.id, isApproved: true }).lean();
+  if (!profile) {
+    res.status(404).json({ success: false, message: 'Sakhi profile not found.', code: 'NOT_FOUND' });
+    return;
+  }
+  const user = await User.findOne({
+    _id: profile.user,
+    role: 'sakhi',
+    isActive: true,
+    isBlocked: { $ne: true }
+  }).select('_id').lean();
+  if (!user) {
+    res.status(404).json({ success: false, message: 'Sakhi profile not found.', code: 'NOT_FOUND' });
+    return;
+  }
+
+  const prices = await SakhiServicePrice.find({
+    sakhi: user._id,
+    isActive: true,
+    price: { $gt: 0 }
+  }).lean();
+  const services = await Service.find({
+    _id: { $in: prices.map(price => price.service) },
+    isActive: true
+  }).lean();
+  const servicesById = new Map(services.map(service => [String(service._id), service]));
+  const data = prices.flatMap(price => {
+    const service = servicesById.get(String(price.service));
+    const value = Number(price.price);
+    const minimum = Number(service?.priceMin);
+    const maximum = Number(service?.priceMax);
+    if (
+      !service || !Number.isFinite(value) || value <= 0 ||
+      !Number.isFinite(minimum) || !Number.isFinite(maximum) ||
+      value < minimum || value > maximum
+    ) return [];
+    return [{
+      serviceId: String(service._id),
+      name: service.name,
+      category: service.category,
+      price: value,
+      priceMin: minimum,
+      priceMax: maximum,
+      estimatedDays: price.estimatedDays || service.estimatedDays
+    }];
+  });
+  res.json({ success: true, data });
+}));
+
 sakhiRouter.patch('/:id/approval', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
   const input = z.object({ isApproved: z.boolean() }).parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
@@ -194,26 +244,35 @@ sakhiRouter.put('/me/prices', requireAuth, requireRole('sakhi', 'tailor'), async
   const inputSchema = z.object({
     prices: z.array(z.object({
       serviceId: z.string().regex(/^[a-f0-9]{24}$/i),
-      price: z.number().finite().min(0).max(100000),
+      price: z.number().finite().min(1).max(100000),
       isActive: z.boolean().optional().default(true),
       estimatedDays: z.number().int().min(1).max(365).optional()
     }).strict()).min(1).max(100)
-  }).strict();
+  }).strict().superRefine((input, context) => {
+    const serviceIds = input.prices.map(item => item.serviceId.toLowerCase());
+    if (new Set(serviceIds).size !== serviceIds.length) {
+      context.addIssue({ code: 'custom', message: 'A service can only appear once per update.', path: ['prices'] });
+    }
+  });
   const input = inputSchema.parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
-  const profile = await SakhiProfile.findOne({ user: auth.userId });
+  const profile = await SakhiProfile.findOne({ user: auth.userId, isApproved: true });
   if (!profile) {
-    res.status(404).json({ success: false, message: 'Sakhi profile not found.', code: 'NOT_FOUND' });
+    res.status(403).json({ success: false, message: 'Only an approved Sakhi can manage service prices.', code: 'SAKHI_APPROVAL_REQUIRED' });
     return;
   }
-  const saved = [];
+  const services = await Service.find({
+    _id: { $in: input.prices.map(item => item.serviceId) },
+    isActive: true
+  }).lean();
+  const servicesById = new Map(services.map(service => [String(service._id), service]));
   for (const item of input.prices) {
-    const service = await Service.findById(item.serviceId).lean();
+    const service = servicesById.get(item.serviceId);
     if (!service) {
-      res.status(404).json({ success: false, message: 'Service not found.', code: 'NOT_FOUND' });
+      res.status(404).json({ success: false, message: 'Service not found or inactive.', code: 'SERVICE_NOT_FOUND' });
       return;
     }
-    if (item.price < Number(service.priceMin) || item.price > Number(service.priceMax)) {
+    if (item.price <= 0 || item.price < Number(service.priceMin) || item.price > Number(service.priceMax)) {
       res.status(400).json({
         success: false,
         message: `Allowed range is ₹${service.priceMin}–₹${service.priceMax}.`,
@@ -221,17 +280,22 @@ sakhiRouter.put('/me/prices', requireAuth, requireRole('sakhi', 'tailor'), async
       });
       return;
     }
-    saved.push(await SakhiServicePrice.findOneAndUpdate(
+  }
+  const saved = await Promise.all(input.prices.map(item => SakhiServicePrice.findOneAndUpdate(
       { sakhi: auth.userId, service: item.serviceId },
       { $set: { price: item.price, isActive: item.isActive, ...(item.estimatedDays !== undefined ? { estimatedDays: item.estimatedDays } : {}) } },
       { upsert: true, new: true, runValidators: true }
-    ));
-  }
+    )));
   res.json({ success: true, data: saved });
 }));
 
 sakhiRouter.get('/me/prices', requireAuth, requireRole('sakhi', 'tailor'), asyncHandler(async (req, res) => {
   const auth = (req as AuthenticatedRequest).auth!;
+  const profile = await SakhiProfile.findOne({ user: auth.userId, isApproved: true }).lean();
+  if (!profile) {
+    res.status(403).json({ success: false, message: 'Only an approved Sakhi can manage service prices.', code: 'SAKHI_APPROVAL_REQUIRED' });
+    return;
+  }
   const [services, prices] = await Promise.all([
     Service.find({ isActive: true }).sort({ category: 1 }).lean(),
     SakhiServicePrice.find({ sakhi: auth.userId }).lean()

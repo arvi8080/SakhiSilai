@@ -4,8 +4,13 @@ import {
   clearAccessToken,
   createApiOrder,
   fetchOrderableServicesApi,
+  fetchSakhiServicesApi,
+  fetchMyServicePricesApi,
+  saveMyServicePricesApi,
   fetchOrderQuoteApi,
   fetchAdminStats,
+  fetchAdminServiceCatalogApi,
+  saveAdminServiceCatalogApi,
   loginUserApi,
   registerTailorApi,
   registerUserApi,
@@ -220,11 +225,13 @@ describe('email and password auth API paths', () => {
             success: true,
             data: {
               sakhiId: orderInput.sakhiId,
-              serviceId: null,
+              serviceId: orderInput.serviceId,
               serviceName: 'Custom Design',
               designId: 'design-1',
               stitchingRate: 300,
-              designAdjustment: 150,
+              designPrice: 450,
+              pricingRule: 'design-price-overrides-service',
+              designAdjustment: 0,
               totalAmount: 450,
               commissionPercent: 0,
               commissionAmount: 0,
@@ -240,7 +247,9 @@ describe('email and password auth API paths', () => {
           designId: 'design-1'
         })).resolves.toMatchObject({
           stitchingRate: 300,
-          designAdjustment: 150,
+          designPrice: 450,
+          pricingRule: 'design-price-overrides-service',
+          designAdjustment: 0,
           totalAmount: 450,
           commissionPercent: 0,
           commissionAmount: 0,
@@ -258,6 +267,94 @@ describe('email and password auth API paths', () => {
         }), { status: 200 })));
 
         await expect(fetchOrderableServicesApi()).resolves.toEqual([]);
+      });
+
+      it('loads the selected Sakhi’s active service and actual saved INR price', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+          success: true,
+          data: [{
+            serviceId: orderInput.serviceId,
+            category: 'blouse',
+            name: { en: 'Blouse stitching', hi: 'ब्लाउज', mr: 'ब्लाउज' },
+            price: 350,
+            priceMin: 250,
+            priceMax: 900,
+            estimatedDays: 3
+          }]
+        }), { status: 200 }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(fetchSakhiServicesApi(orderInput.sakhiId)).resolves.toMatchObject([
+          { id: orderInput.serviceId, price: 350, nameEn: 'Blouse stitching' }
+        ]);
+        expect(fetchMock).toHaveBeenCalledWith(
+          `${API_BASE_URL}/sakhis/${orderInput.sakhiId}/services`,
+          { cache: 'no-store' }
+        );
+      });
+
+      it('uses the authenticated Sakhi price management endpoints', async () => {
+        const fetchMock = vi.fn()
+          .mockResolvedValueOnce(new Response(JSON.stringify({
+            success: true,
+            data: [{
+              serviceId: orderInput.serviceId,
+              category: 'blouse',
+              name: { en: 'Blouse stitching', hi: 'ब्लाउज', mr: 'ब्लाउज' },
+              price: 350,
+              priceMin: 250,
+              priceMax: 900,
+              estimatedDays: 3,
+              isActive: true
+            }]
+          }), { status: 200 }))
+          .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: [] }), { status: 200 }));
+        vi.stubGlobal('fetch', fetchMock);
+        setAccessToken('sakhi-token');
+
+        await expect(fetchMyServicePricesApi()).resolves.toMatchObject([
+          { id: orderInput.serviceId, price: 350, isActive: true }
+        ]);
+        await expect(saveMyServicePricesApi([{
+          serviceId: orderInput.serviceId,
+          price: 375,
+          isActive: true,
+          estimatedDays: 3
+        }])).resolves.toBeUndefined();
+        expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/sakhis/me/prices`);
+        expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/sakhis/me/prices`);
+        expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+          prices: [{ serviceId: orderInput.serviceId, price: 375, isActive: true, estimatedDays: 3 }]
+        });
+      });
+
+      it('loads and saves the real admin service catalog', async () => {
+        const service = {
+          _id: orderInput.serviceId,
+          name: { en: 'Blouse stitching', hi: 'ब्लाउज', mr: 'ब्लाउज' },
+          category: 'blouse',
+          priceMin: 250,
+          priceMax: 900,
+          estimatedDays: 3,
+          isActive: true
+        };
+        const fetchMock = vi.fn()
+          .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: [service] }), { status: 200 }))
+          .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: service }), { status: 201 }));
+        vi.stubGlobal('fetch', fetchMock);
+        setAccessToken('admin-token');
+
+        await expect(fetchAdminServiceCatalogApi()).resolves.toMatchObject([{ id: orderInput.serviceId, category: 'blouse' }]);
+        await expect(saveAdminServiceCatalogApi({
+          name: service.name,
+          category: service.category,
+          priceMin: service.priceMin,
+          priceMax: service.priceMax,
+          estimatedDays: service.estimatedDays,
+          isActive: service.isActive
+        })).resolves.toMatchObject({ id: orderInput.serviceId, isActive: true });
+        expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/services/all`);
+        expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/services`);
       });
 
       it('surfaces a missing current service rate instead of returning a zero quote', async () => {
