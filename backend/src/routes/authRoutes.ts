@@ -53,6 +53,15 @@ const firebaseSessionSchema = z.object({
   district: z.string().trim().min(1).max(100).optional(),
   state: z.string().trim().min(1).max(100).optional()
 }).strict();
+const profileAvatarSchema = z.object({
+  avatar: z.string().max(80_000).refine(value => {
+    if (value === '') return true;
+    const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+    if (!match) return false;
+    const imageBytes = Buffer.from(match[1], 'base64');
+    return imageBytes.length <= 55 * 1024 && imageBytes.toString('base64') === match[1];
+  }, 'Choose a valid JPEG photo under 55 KB')
+}).strict();
 
 export function firebasePhoneVariants(phone: string): string[] | null {
   if (!/^\+91[6-9]\d{9}$/.test(phone)) return null;
@@ -75,7 +84,7 @@ function refreshCookieOptions() {
   return {
     httpOnly: true,
     secure: production,
-    sameSite: (production ? 'strict' : 'lax') as 'strict' | 'lax',
+    sameSite: (production ? 'none' : 'lax') as 'none' | 'lax',
     path: '/api/v1/auth',
     maxAge: 7 * 24 * 60 * 60_000
   };
@@ -105,6 +114,7 @@ function safeUser(user: any) {
     village: user.village || '',
     district: user.district || '',
     state: user.state || '',
+    avatar: user.avatar || '',
     role: user.role,
     isActive: user.isActive,
     isBlocked: user.isBlocked,
@@ -489,6 +499,19 @@ authRouter.get('/me', requireAuth, asyncHandler(async (req: Request, res: Respon
     res.status(403).json({ success: false, message: 'Account unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
     return;
   }
+  res.json({ success: true, data: safeUser(user) });
+}));
+
+authRouter.patch('/profile/avatar', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  const input = profileAvatarSchema.parse(req.body);
+  const user = await User.findById(auth.userId);
+  if (!user || !user.isActive || user.isBlocked) {
+    res.status(403).json({ success: false, message: 'Account unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+    return;
+  }
+  user.avatar = input.avatar;
+  await user.save();
   res.json({ success: true, data: safeUser(user) });
 }));
 

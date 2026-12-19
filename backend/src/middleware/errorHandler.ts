@@ -13,6 +13,22 @@ export const notFoundHandler: RequestHandler = (req, res) => {
 export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   const requestId = res.getHeader('x-request-id');
 
+  if (error && typeof error === 'object' && 'type' in error && error.type === 'entity.too.large') {
+    logger.warn({
+      event: 'request_payload_too_large',
+      requestId,
+      method: req.method,
+      path: req.path
+    });
+    res.status(413).json({
+      success: false,
+      message: 'Request body is too large.',
+      code: 'PAYLOAD_TOO_LARGE',
+      requestId
+    });
+    return;
+  }
+
   if (error instanceof ZodError) {
     res.status(400).json({
       success: false,

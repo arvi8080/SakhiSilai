@@ -11,6 +11,7 @@ const userSchema = new Schema({
   },
   phoneVerified: { type: Boolean, default: false },
   email: { type: String, trim: true, lowercase: true, sparse: true, unique: true },
+  avatar: { type: String, default: '', maxlength: 80_000 },
   passwordHash: { type: String, select: false },
   village: { type: String, trim: true, maxlength: 100 },
   district: { type: String, trim: true, maxlength: 100 },

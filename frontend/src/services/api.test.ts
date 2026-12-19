@@ -6,7 +6,9 @@ import {
   loginUserApi,
   registerTailorApi,
   registerUserApi,
-  setAccessToken
+  setAccessToken,
+  updateUserAvatarApi,
+  authenticatedFetch
 } from './api';
 
 afterEach(() => {
@@ -65,6 +67,46 @@ describe('email and password auth API paths', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ emailOrPhone: 'test@example.com', password: 'Test-Password-123' }),
       credentials: 'include'
+    });
+  });
+
+  describe('authenticated API requests', () => {
+    it('refreshes an expired access token once and retries without logging out', async () => {
+      const authExpired = vi.fn();
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Invalid access token' }), { status: 401 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, accessToken: 'fresh-token' }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      vi.stubGlobal('window', { dispatchEvent: authExpired });
+      vi.stubGlobal('fetch', fetchMock);
+      setAccessToken('expired-token');
+
+      await expect(authenticatedFetch(`${API_BASE_URL}/orders`)).resolves.toMatchObject({ status: 200 });
+
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(new Headers(fetchMock.mock.calls[0][1].headers).get('authorization')).toBe('Bearer expired-token');
+      expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/auth/refresh`);
+      expect(new Headers(fetchMock.mock.calls[2][1].headers).get('authorization')).toBe('Bearer fresh-token');
+      expect(authExpired).not.toHaveBeenCalled();
+    });
+
+    it('sends profile avatar changes to the authenticated versioned endpoint', async () => {
+      const user = { id: 'user-id', avatar: 'data:image/jpeg;base64,YQ==' };
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        success: true,
+        data: user
+      }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      setAccessToken('profile-token');
+
+      await expect(updateUserAvatarApi(user.avatar)).resolves.toEqual(user);
+
+      expect(fetchMock).toHaveBeenCalledWith(`${API_BASE_URL}/auth/profile/avatar`, expect.objectContaining({
+        method: 'PATCH',
+        credentials: 'include',
+        body: JSON.stringify({ avatar: user.avatar })
+      }));
+      expect(new Headers(fetchMock.mock.calls[0][1].headers).get('authorization')).toBe('Bearer profile-token');
     });
   });
 
@@ -137,7 +179,7 @@ describe('email and password auth API paths', () => {
       [500, 'Internal server error']
     ])('surfaces API errors for status %s', async (status, message) => {
       vi.stubGlobal('window', { dispatchEvent: vi.fn() });
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Response(JSON.stringify({
         success: false,
         message
       }), { status })));

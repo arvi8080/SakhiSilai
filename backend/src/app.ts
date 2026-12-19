@@ -109,7 +109,7 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
 
   app.use(cookieParser());
   app.use(express.json({
-    limit: '10kb',
+    limit: '100kb',
     verify: (req, _res, buf) => {
       (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
     }

@@ -23,6 +23,7 @@ const getHealthUrl = () => {
 
 export const API_BASE_URL = getBaseUrl();
 let inMemoryAccessToken = '';
+let accessTokenRefresh: Promise<string | null> | null = null;
 
 export function setAccessToken(token: string) {
   inMemoryAccessToken = token;
@@ -36,13 +37,41 @@ export function hasAccessToken() {
   return Boolean(inMemoryAccessToken);
 }
 
-export function authenticatedFetch(url: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers);
-  if (inMemoryAccessToken) headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
-  return fetch(url, { ...init, headers, credentials: 'include' }).then(response => {
-    if (response.status === 401) window.dispatchEvent(new Event('sakhisilai-auth-expired'));
-    return response;
-  });
+async function refreshAccessToken(): Promise<string | null> {
+  if (!accessTokenRefresh) {
+    accessTokenRefresh = refreshAuthSessionApi()
+      .then(({ accessToken }) => {
+        setAccessToken(accessToken);
+        return accessToken;
+      })
+      .catch(() => null)
+      .finally(() => {
+        accessTokenRefresh = null;
+      });
+  }
+  return accessTokenRefresh;
+}
+
+export async function authenticatedFetch(url: string, init: RequestInit = {}) {
+  const send = (token: string) => {
+    const headers = new Headers(init.headers);
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    return fetch(url, { ...init, headers, credentials: 'include' });
+  };
+
+  const tokenUsed = inMemoryAccessToken;
+  let response = await send(tokenUsed);
+  if (response.status !== 401) return response;
+
+  let retryToken = inMemoryAccessToken !== tokenUsed ? inMemoryAccessToken : null;
+  if (!retryToken) retryToken = await refreshAccessToken();
+  if (retryToken) {
+    response = await send(retryToken);
+    if (response.status !== 401) return response;
+  }
+
+  window.dispatchEvent(new Event('sakhisilai-auth-expired'));
+  return response;
 }
 
 // Health check
@@ -487,23 +516,12 @@ export async function logoutApi() {
 }
 
 export async function fetchCurrentUserApi(): Promise<{ success: true; token: string; data: User }> {
-  let token = inMemoryAccessToken;
-  let res = await authenticatedFetch(`${API_BASE_URL}/auth/me`);
-  if (res.status === 401) {
-    try {
-      const refreshed = await refreshAuthSessionApi();
-      token = refreshed.accessToken;
-      setAccessToken(token);
-      res = await authenticatedFetch(`${API_BASE_URL}/auth/me`);
-    } catch {
-      throw new Error('Session expired');
-    }
-  }
+  const res = await authenticatedFetch(`${API_BASE_URL}/auth/me`);
   const result = await res.json();
-  if (!res.ok || !result.success || !result.data || typeof token !== 'string') {
+  if (!res.ok || !result.success || !result.data || !inMemoryAccessToken) {
     throw new Error(result.message || 'Could not refresh the current user session');
   }
-  return { success: true, token, data: result.data as User };
+  return { success: true, token: inMemoryAccessToken, data: result.data as User };
 }
 
 export async function loginUserApi(emailOrPhone: string, password?: string) {

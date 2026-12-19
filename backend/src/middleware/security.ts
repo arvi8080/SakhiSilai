@@ -2,10 +2,11 @@ import type { RequestHandler } from 'express';
 
 function sanitizeValue(value: unknown): unknown {
   if (typeof value === 'string') {
+    const maxLength = /^data:image\/(?:jpeg|png|webp);base64,/.test(value) ? 80_000 : 20_000;
     return value
       .replace(/<[^>]*>/g, '')
       .replace(/[<>]/g, '')
-      .slice(0, 20_000);
+      .slice(0, maxLength);
   }
   if (Array.isArray(value)) return value.map(sanitizeValue);
   if (value && typeof value === 'object') {

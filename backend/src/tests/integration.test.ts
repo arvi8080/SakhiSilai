@@ -252,6 +252,45 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect((await request(app).get('/api/v1/auth/me').set(auth(customerBToken))).status).toBe(401);
   });
 
+  test('authenticated profile avatar uploads persist and reject invalid input', async () => {
+    const avatar = `data:image/jpeg;base64,${Buffer.alloc(12 * 1024, 1).toString('base64')}`;
+    const uploaded = await request(app)
+      .patch('/api/v1/auth/profile/avatar')
+      .set(auth(customerAToken))
+      .send({ avatar });
+
+    expect(uploaded.status).toBe(200);
+    expect(uploaded.body.data.avatar).toBe(avatar);
+    expect((await User.findById(customerA._id))!.avatar).toBe(avatar);
+
+    const unauthorized = await request(app).patch('/api/v1/auth/profile/avatar').send({ avatar });
+    expect(unauthorized.status).toBe(401);
+
+    const invalid = await request(app)
+      .patch('/api/v1/auth/profile/avatar')
+      .set(auth(customerAToken))
+      .send({ avatar: 'data:image/jpeg;base64,not-valid!' });
+    expect(invalid.status).toBe(400);
+  });
+
+  test('production refresh cookies support the cross-origin frontend', async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const response = await request(app)
+        .post('/api/v1/auth/admin/login')
+        .send({ identifier: admin.email, password: 'Admin-Strong-Password-123' });
+
+      expect(response.status).toBe(200);
+      const cookie = (response.headers['set-cookie'] as unknown as string[])[0];
+      expect(cookie).toMatch(/;\s*SameSite=None/i);
+      expect(cookie).toMatch(/;\s*Secure/i);
+      expect(cookie).toMatch(/;\s*HttpOnly/i);
+    } finally {
+      process.env.NODE_ENV = originalNodeEnv;
+    }
+  });
+
   test('10 OTP enumeration, wrong/attempt/expiry/single-use/new-user/admin behavior', async () => {
     const sent = new Map<string, string>();
     const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => {
