@@ -135,7 +135,7 @@ export interface Order {
   status: OrderStatus;
   handoverMethod: FabricHandoverMethod;
   hasDeliveryAvailable: boolean;
-  measurements: MeasurementProfile | string; // Profile or note
+  measurements: MeasurementProfile | string | Record<string, unknown>;
   specialInstructions: string;
   requiredDate: string;
   appointmentDate?: string;
@@ -146,6 +146,18 @@ export interface Order {
   statusHistory: StatusHistoryEntry[];
   rating?: number;
   reviewText?: string;
+}
+
+export interface OrderPlacementInput {
+  serviceId: string;
+  sakhiId: string;
+  deliveryPincode: string;
+  deliveryAddress: string;
+  items: Array<{ quantity: number; designId?: string; title?: string }>;
+  measurements: Record<string, unknown>;
+  fabricProvidedBy: 'customer' | 'sakhi';
+  deadline: string;
+  notes?: string;
 }
 
 export interface QuoteOffer {

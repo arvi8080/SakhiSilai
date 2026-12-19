@@ -8,7 +8,7 @@ Set these values in the hosting provider's secret/configuration store. Do not co
 - `ALLOWED_ORIGINS`: comma-separated exact HTTP(S) frontend origins (no paths, wildcards, or trailing slashes), including approved preview origins only. Add each preview deployment's full Vercel origin explicitly.
 - `MONGO_URI`: MongoDB Atlas or self-hosted MongoDB connection string.
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`: test keys in staging and live keys in production.
-- `COMMISSION_PERCENT`: default commission, between 0 and 100.
+- `COMMISSION_PERCENT`: default commission, between 0 and 100; defaults to 0. A saved `CommissionConfig` takes precedence. For a zero-commission deployment, an administrator can set the persisted value with `PUT /api/v1/categories/commission` and `{"percent":0}`.
 - `SEED_ADMIN_PASSWORD`: temporary seed credential; rotate or remove after provisioning.
 
 Configure the Razorpay webhook URL as `/api/payments/razorpay/webhook` and subscribe to `payment.captured`. Copy the webhook signing secret into `RAZORPAY_WEBHOOK_SECRET`. Verify the account's capture and settlement configuration before enabling live keys.

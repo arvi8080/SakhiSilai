@@ -12,7 +12,7 @@ const envSchema = z.object({
   FIREBASE_PRIVATE_KEY: z.string().optional(),
   JWT_SECRET: z.string().min(32),
   ALLOWED_ORIGINS: z.string().min(1),
-  COMMISSION_PERCENT: z.coerce.number().min(0).max(100).default(5),
+  COMMISSION_PERCENT: z.coerce.number().min(0).max(100).default(0),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   OTP_PROVIDER: z.enum(['console', 'twilio', 'msg91']).default('console'),
   TWILIO_ACCOUNT_SID: z.string().optional(),

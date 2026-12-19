@@ -124,11 +124,12 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
   test('1 server calculates price and strict create fields', async () => {
     const created = await createOrder();
     const stored = await Order.findById(created._id);
+    expect(created.orderNumber).toMatch(/^SK-\d{4}-[A-F0-9]{10}$/);
     expect(stored!.totalAmount).toBe(600);
     expect(stored!.commissionAmount).toBe(30);
     expect(stored!.sakhiAmount).toBe(570);
     const count = await Order.countDocuments();
-    for (const field of ['totalAmount', 'status', 'role', 'sakhi', 'commissionAmount']) {
+    for (const field of ['totalAmount', 'unitPrice', 'customerId', 'customer', 'status', 'role', 'sakhi', 'commissionAmount', 'sakhiAmount', 'payout']) {
       const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
         serviceId: String(service._id), items: [{ quantity: 2 }], measurements: {}, fabricProvidedBy: 'customer',
         deadline: new Date(Date.now() + 86400000).toISOString(), deliveryAddress: 'Test address', [field]: 1
@@ -758,18 +759,84 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
   }, 15000);
 
   test('pricing model: client cannot supply price fields', async () => {
+    for (const price of [1, -1, 450]) {
+      const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+        serviceId: String(service._id),
+        sakhiId: String(approvedProfile._id),
+        deliveryPincode: '226301',
+        price,
+        items: [{ quantity: 1 }],
+        measurements: { chest: 36 },
+        fabricProvidedBy: 'customer',
+        deadline: new Date(Date.now() + 86400000).toISOString(),
+        deliveryAddress: 'Test address'
+      });
+      expect(response.status).toBe(400);
+    }
+  });
+
+  test('order creation requires the exact DTO and valid service and Sakhi IDs', async () => {
+    const payload = {
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226301',
+      items: [{ quantity: 1 }],
+      measurements: { chest: 36 },
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    };
+
+    expect((await request(app).post('/api/v1/orders').send(payload)).status).toBe(401);
+    expect((await request(app).post('/api/v1/orders').set(auth(sakhiToken)).send(payload)).status).toBe(403);
+    expect((await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      ...payload,
+      deliveryAddress: undefined
+    })).status).toBe(400);
+    expect((await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      ...payload,
+      serviceId: 'not-an-object-id'
+    })).status).toBe(400);
+    expect((await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      ...payload,
+      sakhiId: 'not-an-object-id'
+    })).status).toBe(400);
+    expect((await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      ...payload,
+      serviceId: '111111111111111111111111'
+    })).status).toBe(404);
+  });
+
+  test('pricing model: a ₹450 order with zero commission pays the Sakhi the full amount', async () => {
+    await CommissionConfig.deleteMany({});
+    await CommissionConfig.create({ percent: 0 });
+    await SakhiServicePrice.updateOne(
+      { sakhi: sakhi._id, service: service._id },
+      { $set: { price: 450 } }
+    );
     const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
       serviceId: String(service._id),
       sakhiId: String(approvedProfile._id),
       deliveryPincode: '226301',
-      price: 1,
       items: [{ quantity: 1 }],
       measurements: { chest: 36 },
       fabricProvidedBy: 'customer',
       deadline: new Date(Date.now() + 86400000).toISOString(),
       deliveryAddress: 'Test address'
     });
-    expect(response.status).toBe(400);
+
+    expect(response.status).toBe(201);
+    const stored = await Order.findById(response.body.data._id);
+    expect(stored!.totalAmount).toBe(450);
+    expect(stored!.commissionPercent).toBe(0);
+    expect(stored!.commissionAmount).toBe(0);
+    expect(stored!.sakhiAmount).toBe(450);
+    await SakhiServicePrice.updateOne(
+      { sakhi: sakhi._id, service: service._id },
+      { $set: { price: 300 } }
+    );
+    await CommissionConfig.deleteMany({});
+    await CommissionConfig.create({ percent: 5 });
   });
 
   test('pricing model: server total and snapshot survive Sakhi price change', async () => {

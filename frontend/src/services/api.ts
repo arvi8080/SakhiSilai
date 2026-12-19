@@ -1,4 +1,4 @@
-import type { TailorProfile, User } from '../types';
+import type { OrderPlacementInput, TailorProfile, User } from '../types';
 
 const getBaseUrl = () => {
   if (import.meta.env.VITE_API_URL) {
@@ -159,6 +159,72 @@ export async function fetchTailorDesignsApi() {
   }
 }
 
+export interface OrderableService {
+  id: string;
+  category: string;
+  nameEn: string;
+  nameHi: string;
+  priceMin: number;
+  priceMax: number;
+  estimatedDays: number;
+}
+
+export interface SakhiServiceOffer {
+  sakhiId: string;
+  price: number;
+  estimatedDays: number;
+}
+
+export async function fetchOrderableServicesApi(): Promise<OrderableService[]> {
+  const res = await fetch(`${API_BASE_URL}/categories`);
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Could not load available stitching services');
+  }
+  return result.data.map((item: Record<string, unknown>) => {
+    const name = item.name as Record<string, unknown> | undefined;
+    const service: OrderableService = {
+      id: String(item._id ?? item.id ?? ''),
+      category: String(item.category ?? ''),
+      nameEn: String(name?.en ?? ''),
+      nameHi: String(name?.hi ?? ''),
+      priceMin: Number(item.priceMin),
+      priceMax: Number(item.priceMax),
+      estimatedDays: Number(item.estimatedDays)
+    };
+    if (
+      !/^[a-f0-9]{24}$/i.test(service.id)
+      || !service.category
+      || !service.nameEn
+      || !Number.isFinite(service.priceMin)
+      || !Number.isFinite(service.priceMax)
+    ) {
+      throw new Error('Available stitching service response is invalid');
+    }
+    return service;
+  });
+}
+
+export async function fetchServiceSakhisApi(serviceId: string, pincode: string): Promise<SakhiServiceOffer[]> {
+  const url = `${API_BASE_URL}/services/${encodeURIComponent(serviceId)}/sakhis?pincode=${encodeURIComponent(pincode)}`;
+  const res = await fetch(url);
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Could not check tailor availability for this pincode');
+  }
+  return result.data.map((item: Record<string, unknown>) => {
+    const offer = {
+      sakhiId: String(item.sakhiId ?? ''),
+      price: Number(item.price),
+      estimatedDays: Number(item.estimatedDays)
+    };
+    if (!/^[a-f0-9]{24}$/i.test(offer.sakhiId) || !Number.isFinite(offer.price) || offer.price < 0) {
+      throw new Error('Tailor service price response is invalid');
+    }
+    return offer;
+  });
+}
+
 export async function updateTailorAvailabilityApi(tailorId: string, availability: string) {
   try {
     const res = await authenticatedFetch(`${API_BASE_URL}/tailors/availability`, {
@@ -277,17 +343,26 @@ export async function fetchOrdersApi(customerId?: string, tailorId?: string) {
   }
 }
 
-export async function createApiOrder(orderData: any, idempotencyKey: string) {
+export async function createApiOrder(orderData: OrderPlacementInput, idempotencyKey: string) {
   const res = await authenticatedFetch(`${API_BASE_URL}/orders`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(orderData)
   });
   const result = await res.json();
-  if (!res.ok || !result.success) {
+  if (!res.ok || !result.success || !result.data) {
     throw new Error(result.message || 'Order could not be saved. Please try again.');
   }
-  return result.data;
+  return result.data as {
+    _id: string;
+    orderNumber: string;
+    sakhi: string;
+    status: string;
+    totalAmount: number;
+    advancePaid: number;
+    createdAt: string;
+    updatedAt: string;
+  };
 }
 
 export async function updateApiOrderStatus(orderId: string, status: string, labelEn?: string, labelHi?: string) {

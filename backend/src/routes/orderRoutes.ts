@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
+import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { Order } from '../models/Order.js';
 import { Service } from '../models/Domain.js';
@@ -10,10 +11,16 @@ import { canTransition, type OrderStatus, type OrderRole } from '../config/order
 import { getCommissionPercent } from '../services/commissionService.js';
 import { writeAudit } from '../services/auditService.js';
 import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
+import { TailorDesign } from '../models/TailorDesign.js';
 
 export const orderRouter = Router();
 
 const objectId = z.string().regex(/^[a-f0-9]{24}$/i);
+const orderItemSchema = z.object({
+  quantity: z.number().int().min(1).max(100),
+  designId: z.string().trim().min(1).max(100).optional(),
+  title: z.string().trim().min(1).max(100).optional()
+}).strict();
 const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -23,7 +30,7 @@ const createOrderSchema = z.object({
   serviceId: objectId,
   sakhiId: objectId,
   deliveryPincode: z.string().regex(/^\d{6}$/),
-  items: z.array(z.record(z.string(), z.unknown())).min(1).max(20),
+  items: z.array(orderItemSchema).min(1).max(20),
   measurements: z.record(z.string(), z.unknown()),
   fabricProvidedBy: z.enum(['customer', 'sakhi']),
   referenceImages: z.array(z.string().url()).max(5).optional().default([]),
@@ -133,6 +140,18 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
     res.status(400).json({ success: false, message: 'Sakhi is unavailable.', code: 'SAKHI_UNAVAILABLE' });
     return;
   }
+  const designIds = input.items.flatMap(item => item.designId ? [item.designId] : []);
+  if (designIds.length) {
+    const availableDesigns = await TailorDesign.find({
+      id: { $in: designIds },
+      tailorId: String(profile._id),
+      isAvailable: true
+    }).distinct('id');
+    if (availableDesigns.length !== new Set(designIds).size) {
+      res.status(400).json({ success: false, message: 'A selected design is unavailable for this tailor.', code: 'DESIGN_UNAVAILABLE' });
+      return;
+    }
+  }
   const sakhiPrice = await SakhiServicePrice.findOne({ sakhi: profile.user, service: service._id, isActive: true }).lean();
   if (!sakhiPrice) {
     res.status(400).json({ success: false, message: 'Sakhi has no active price for this service.', code: 'SAKHI_PRICE_NOT_FOUND' });
@@ -187,6 +206,7 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
   const now = new Date();
 
   const order = await Order.create({
+    orderNumber: `SK-${new Date().getFullYear()}-${randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`,
     customer: auth.userId,
     sakhi: profile._id,
     service: service._id,

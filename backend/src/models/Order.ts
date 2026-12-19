@@ -1,6 +1,7 @@
 import mongoose, { Schema } from 'mongoose';
 
 const orderSchema = new Schema({
+  orderNumber: { type: String, unique: true, sparse: true },
   customer: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   sakhi: { type: Schema.Types.ObjectId, ref: 'SakhiProfile', default: null, index: true },
   service: { type: Schema.Types.ObjectId, ref: 'Service', required: true, index: true },

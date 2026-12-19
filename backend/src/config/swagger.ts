@@ -85,6 +85,46 @@ const options: swaggerJsdoc.Options = {
             createdAt: { type: 'string', example: '2026-09-07T09:48:53.865Z' }
           }
         },
+        OrderPlacementRequest: {
+          type: 'object',
+          required: [
+            'serviceId',
+            'sakhiId',
+            'deliveryPincode',
+            'items',
+            'measurements',
+            'fabricProvidedBy',
+            'deadline',
+            'deliveryAddress'
+          ],
+          properties: {
+            serviceId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$', example: '0123456789abcdef01234567' },
+            sakhiId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$', example: 'abcdef0123456789abcdef01' },
+            deliveryPincode: { type: 'string', pattern: '^\\d{6}$', example: '226301' },
+            items: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 20,
+              items: {
+                type: 'object',
+                required: ['quantity'],
+                properties: {
+                  quantity: { type: 'integer', minimum: 1, maximum: 100, example: 1 },
+                  designId: { type: 'string', maxLength: 100, example: 'design-1' },
+                  title: { type: 'string', maxLength: 100, example: 'Blouse design' }
+                },
+                additionalProperties: false
+              }
+            },
+            measurements: { type: 'object', additionalProperties: true, example: { method: 'fabric-drop' } },
+            fabricProvidedBy: { type: 'string', enum: ['customer', 'sakhi'] },
+            referenceImages: { type: 'array', maxItems: 5, items: { type: 'string', format: 'uri' } },
+            deadline: { type: 'string', format: 'date-time', example: '2026-09-15T23:59:59.999Z' },
+            deliveryAddress: { type: 'string', minLength: 5, maxLength: 500, example: 'House 4, Mohanlalganj, Lucknow' },
+            notes: { type: 'string', maxLength: 2000 }
+          },
+          additionalProperties: false
+        },
         CustomDesignRequest: {
           type: 'object',
           properties: {
@@ -342,13 +382,14 @@ const options: swaggerJsdoc.Options = {
           }
         }
       },
-      '/api/orders': {
+      '/api/v1/orders': {
         get: {
           summary: 'Get Orders List',
           tags: ['Orders'],
           parameters: [
-            { name: 'customerId', in: 'query', schema: { type: 'string' } },
-            { name: 'tailorId', in: 'query', schema: { type: 'string' } }
+            { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } },
+            { name: 'status', in: 'query', schema: { type: 'string', enum: ['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected'] } }
           ],
           responses: {
             '200': {
@@ -375,7 +416,7 @@ const options: swaggerJsdoc.Options = {
             required: true,
             content: {
               'application/json': {
-                schema: { $ref: '#/components/schemas/Order' }
+                schema: { $ref: '#/components/schemas/OrderPlacementRequest' }
               }
             }
           },
@@ -384,7 +425,7 @@ const options: swaggerJsdoc.Options = {
           }
         }
       },
-      '/api/orders/{id}/status': {
+      '/api/v1/orders/{id}/status': {
         patch: {
           summary: 'Update Order Lifecycle Status',
           tags: ['Orders'],

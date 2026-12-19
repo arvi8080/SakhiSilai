@@ -6,6 +6,7 @@ import type {
   ServiceCategory,
   DesignCatalogItem,
   Order,
+  OrderPlacementInput,
   OrderStatus,
   CustomDesignRequest,
   StateLocation,
@@ -84,7 +85,7 @@ interface DataContextType {
   setSelectedLocation: (state: string, district: string, village: string) => void;
 
   // Actions
-  createOrder: (orderData: Partial<Order>, idempotencyKey?: string) => Promise<Order>;
+  createOrder: (orderData: Omit<Partial<Order>, 'measurements'> & OrderPlacementInput, idempotencyKey?: string) => Promise<Order>;
   updateOrderPayment: (orderId: string, paymentStatus: Order['paymentStatus'], advancePaid: number) => void;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus, note?: string) => void;
   updateTailorAvailability: (tailorId: string, status: TailorAvailability) => void;
@@ -283,7 +284,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Actions implementation
-  const createOrder = async (orderData: Partial<Order>, idempotencyKey: string = crypto.randomUUID()): Promise<Order> => {
+  const createOrder = async (orderData: Omit<Partial<Order>, 'measurements'> & OrderPlacementInput, idempotencyKey: string = crypto.randomUUID()): Promise<Order> => {
     const newId = 'ord_' + Date.now();
     const orderNum = 'SK-2026-' + Math.floor(100 + Math.random() * 900);
     const now = new Date().toISOString();
@@ -332,7 +333,28 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ]
     };
 
-    const savedOrder = await createApiOrder(newOrder, idempotencyKey);
+    const savedRecord = await createApiOrder({
+      serviceId: orderData.serviceId,
+      sakhiId: orderData.sakhiId,
+      deliveryPincode: orderData.deliveryPincode,
+      deliveryAddress: orderData.deliveryAddress,
+      items: orderData.items,
+      measurements: orderData.measurements,
+      fabricProvidedBy: orderData.fabricProvidedBy,
+      deadline: orderData.deadline,
+      notes: orderData.notes
+    }, idempotencyKey);
+    const savedOrder: Order = {
+      ...newOrder,
+      id: savedRecord._id,
+      orderNumber: savedRecord.orderNumber,
+      tailorId: savedRecord.sakhi,
+      price: savedRecord.totalAmount,
+      advancePaid: savedRecord.advancePaid,
+      status: savedRecord.status === 'assigned' ? 'requested' : newOrder.status,
+      createdAt: savedRecord.createdAt,
+      updatedAt: savedRecord.updatedAt
+    };
     setOrders(prev => [savedOrder, ...prev.filter(order => order.id !== savedOrder.id)]);
 
     // Update tailor current active count

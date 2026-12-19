@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   API_BASE_URL,
   clearAccessToken,
+  createApiOrder,
+  fetchOrderableServicesApi,
+  fetchServiceSakhisApi,
   fetchAdminStats,
   loginUserApi,
   registerTailorApi,
@@ -185,6 +188,87 @@ describe('email and password auth API paths', () => {
       }), { status })));
 
       await expect(registerTailorApi(application)).rejects.toThrow(message);
+    });
+
+    describe('order placement API', () => {
+      const orderInput = {
+        serviceId: '0123456789abcdef01234567',
+        sakhiId: 'abcdef0123456789abcdef01',
+        deliveryPincode: '226301',
+        deliveryAddress: 'House 4, Mohanlalganj, Lucknow',
+        items: [{ quantity: 1, designId: 'design-1', title: 'Blouse design' }],
+        measurements: { method: 'fabric-drop' },
+        fabricProvidedBy: 'customer' as const,
+        deadline: '2026-09-15T23:59:59.999Z',
+        notes: 'Requested appointment'
+      };
+
+      it('loads live stitching services and the selected Sakhi rate for the entered pincode', async () => {
+        const fetchMock = vi.fn()
+          .mockResolvedValueOnce(new Response(JSON.stringify({
+            success: true,
+            data: [{
+              _id: orderInput.serviceId,
+              category: 'blouse',
+              name: { en: 'Blouse stitching', hi: 'ब्लाउज', mr: 'ब्लाउज' },
+              priceMin: 250,
+              priceMax: 900,
+              estimatedDays: 3
+            }]
+          }), { status: 200 }))
+          .mockResolvedValueOnce(new Response(JSON.stringify({
+            success: true,
+            data: [{ sakhiId: orderInput.sakhiId, price: 450, estimatedDays: 4 }]
+          }), { status: 200 }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(fetchOrderableServicesApi()).resolves.toMatchObject([{ id: orderInput.serviceId, category: 'blouse' }]);
+        await expect(fetchServiceSakhisApi(orderInput.serviceId, orderInput.deliveryPincode))
+          .resolves.toEqual([{ sakhiId: orderInput.sakhiId, price: 450, estimatedDays: 4 }]);
+        expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/services/${orderInput.serviceId}/sakhis?pincode=226301`);
+      });
+
+      it('posts only the strict backend DTO and uses authenticated POST /orders', async () => {
+        const created = {
+          _id: 'order-id',
+          orderNumber: 'SK-2026-ABC1234567',
+          sakhi: orderInput.sakhiId,
+          status: 'assigned',
+          totalAmount: 450,
+          advancePaid: 0,
+          createdAt: '2026-09-10T00:00:00.000Z',
+          updatedAt: '2026-09-10T00:00:00.000Z'
+        };
+        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+          success: true,
+          data: created
+        }), { status: 201 }));
+        vi.stubGlobal('fetch', fetchMock);
+        setAccessToken('customer-token');
+
+        await expect(createApiOrder(orderInput, 'order-idempotency-key')).resolves.toEqual(created);
+
+        const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect(url).toBe(`${API_BASE_URL}/orders`);
+        expect(init.method).toBe('POST');
+        expect(JSON.parse(String(init.body))).toEqual(orderInput);
+        expect(JSON.parse(String(init.body))).not.toHaveProperty('price');
+        expect(new Headers(init.headers).get('authorization')).toBe('Bearer customer-token');
+        expect(new Headers(init.headers).get('idempotency-key')).toBe('order-idempotency-key');
+      });
+
+      it.each([
+        [400, 'Validation failed'],
+        [500, 'Order service unavailable']
+      ])('surfaces order API failures (%s)', async (status, message) => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+          success: false,
+          message
+        }), { status })));
+        setAccessToken('customer-token');
+
+        await expect(createApiOrder(orderInput, 'order-idempotency-key')).rejects.toThrow(message);
+      });
     });
   });
 });
