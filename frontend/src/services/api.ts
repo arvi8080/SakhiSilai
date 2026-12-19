@@ -164,15 +164,22 @@ export interface OrderableService {
   category: string;
   nameEn: string;
   nameHi: string;
-  priceMin: number;
-  priceMax: number;
+  priceMin: number | null;
+  priceMax: number | null;
   estimatedDays: number;
 }
 
-export interface SakhiServiceOffer {
+export interface OrderPriceQuote {
   sakhiId: string;
-  price: number;
-  estimatedDays: number;
+  serviceId: string | null;
+  serviceName: string;
+  designId: string | null;
+  stitchingRate: number;
+  designAdjustment: number;
+  totalAmount: number;
+  commissionPercent: number;
+  commissionAmount: number;
+  sakhiAmount: number;
 }
 
 export async function fetchOrderableServicesApi(): Promise<OrderableService[]> {
@@ -188,41 +195,72 @@ export async function fetchOrderableServicesApi(): Promise<OrderableService[]> {
       category: String(item.category ?? ''),
       nameEn: String(name?.en ?? ''),
       nameHi: String(name?.hi ?? ''),
-      priceMin: Number(item.priceMin),
-      priceMax: Number(item.priceMax),
+      priceMin: item.priceMin === null || item.priceMin === undefined ? null : Number(item.priceMin),
+      priceMax: item.priceMax === null || item.priceMax === undefined ? null : Number(item.priceMax),
       estimatedDays: Number(item.estimatedDays)
     };
     if (
       !/^[a-f0-9]{24}$/i.test(service.id)
       || !service.category
       || !service.nameEn
-      || !Number.isFinite(service.priceMin)
-      || !Number.isFinite(service.priceMax)
     ) {
       throw new Error('Available stitching service response is invalid');
     }
+    if (service.priceMin !== null && !Number.isFinite(service.priceMin)) service.priceMin = null;
+    if (service.priceMax !== null && !Number.isFinite(service.priceMax)) service.priceMax = null;
     return service;
   });
 }
 
-export async function fetchServiceSakhisApi(serviceId: string, pincode: string): Promise<SakhiServiceOffer[]> {
-  const url = `${API_BASE_URL}/services/${encodeURIComponent(serviceId)}/sakhis?pincode=${encodeURIComponent(pincode)}`;
-  const res = await fetch(url);
-  const result = await res.json();
-  if (!res.ok || !result.success || !Array.isArray(result.data)) {
-    throw new Error(result.message || 'Could not check tailor availability for this pincode');
-  }
-  return result.data.map((item: Record<string, unknown>) => {
-    const offer = {
-      sakhiId: String(item.sakhiId ?? ''),
-      price: Number(item.price),
-      estimatedDays: Number(item.estimatedDays)
-    };
-    if (!/^[a-f0-9]{24}$/i.test(offer.sakhiId) || !Number.isFinite(offer.price) || offer.price < 0) {
-      throw new Error('Tailor service price response is invalid');
-    }
-    return offer;
+export async function fetchOrderQuoteApi(input: {
+  sakhiId: string;
+  deliveryPincode: string;
+  serviceId?: string;
+  designId?: string;
+  quantity?: number;
+}): Promise<OrderPriceQuote> {
+  const params = new URLSearchParams({
+    sakhiId: input.sakhiId,
+    deliveryPincode: input.deliveryPincode,
+    quantity: String(input.quantity ?? 1)
   });
+  if (input.serviceId) params.set('serviceId', input.serviceId);
+  if (input.designId) params.set('designId', input.designId);
+  const res = await authenticatedFetch(`${API_BASE_URL}/orders/quote?${params.toString()}`);
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Price unavailable for this tailor and selection');
+  }
+  const quote = result.data as Record<string, unknown>;
+  const mapped: OrderPriceQuote = {
+    sakhiId: String(quote.sakhiId ?? ''),
+    serviceId: quote.serviceId === null ? null : String(quote.serviceId ?? ''),
+    serviceName: String(quote.serviceName ?? ''),
+    designId: quote.designId === null ? null : String(quote.designId ?? ''),
+    stitchingRate: Number(quote.stitchingRate),
+    designAdjustment: Number(quote.designAdjustment),
+    totalAmount: Number(quote.totalAmount),
+    commissionPercent: Number(quote.commissionPercent),
+    commissionAmount: Number(quote.commissionAmount),
+    sakhiAmount: Number(quote.sakhiAmount)
+  };
+  if (
+    !/^[a-f0-9]{24}$/i.test(mapped.sakhiId)
+    || mapped.sakhiId !== input.sakhiId
+    || !mapped.serviceName
+    || (mapped.serviceId !== null && !/^[a-f0-9]{24}$/i.test(mapped.serviceId))
+    || mapped.serviceId !== (input.serviceId ?? null)
+    || mapped.designId !== (input.designId ?? null)
+    || !Number.isFinite(mapped.stitchingRate) || mapped.stitchingRate <= 0
+    || !Number.isFinite(mapped.designAdjustment) || mapped.designAdjustment < 0
+    || !Number.isFinite(mapped.totalAmount) || mapped.totalAmount <= 0
+    || !Number.isFinite(mapped.commissionPercent) || mapped.commissionPercent < 0 || mapped.commissionPercent > 100
+    || !Number.isFinite(mapped.commissionAmount) || mapped.commissionAmount < 0
+    || !Number.isFinite(mapped.sakhiAmount) || mapped.sakhiAmount < 0
+  ) {
+    throw new Error('Price unavailable: the server returned an invalid price quote');
+  }
+  return mapped;
 }
 
 export async function updateTailorAvailabilityApi(tailorId: string, availability: string) {

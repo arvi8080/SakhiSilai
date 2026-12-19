@@ -14,6 +14,7 @@ import { OtpRequest } from '../models/OtpRequest.js';
 import { RefreshToken } from '../models/RefreshToken.js';
 import { otpService } from '../services/otpService.js';
 import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
+import { TailorDesign } from '../models/TailorDesign.js';
 
 const uri = process.env.TEST_MONGO_URI;
 if (!uri) throw new Error('TEST_MONGO_URI is required');
@@ -805,6 +806,93 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       ...payload,
       serviceId: '111111111111111111111111'
     })).status).toBe(404);
+  });
+
+  test('order quote rejects missing Sakhi-specific service rates', async () => {
+    const savedPrice = await SakhiServicePrice.findOne({
+      sakhi: anotherSakhi._id,
+      service: service._id
+    }).lean();
+    expect(savedPrice).toBeTruthy();
+    await SakhiServicePrice.deleteOne({ _id: savedPrice!._id });
+
+    expect((await request(app).get('/api/v1/orders/quote').query({
+      sakhiId: String(anotherProfile._id),
+      serviceId: String(service._id),
+      deliveryPincode: '226301'
+    })).status).toBe(401);
+    const unavailable = await request(app).get('/api/v1/orders/quote').set(auth(customerAToken)).query({
+      sakhiId: String(anotherProfile._id),
+      serviceId: String(service._id),
+      deliveryPincode: '226301'
+    });
+    expect(unavailable.status).toBe(400);
+    expect(unavailable.body.code).toBe('PRICE_UNAVAILABLE');
+
+    await SakhiServicePrice.create({
+      sakhi: savedPrice!.sakhi,
+      service: savedPrice!.service,
+      price: savedPrice!.price,
+      estimatedDays: savedPrice!.estimatedDays,
+      isActive: savedPrice!.isActive
+    });
+  });
+
+  test('design-based quote and order use the saved Sakhi rate and design price', async () => {
+    const design = await TailorDesign.create({
+      id: 'd_order_price_jeans',
+      tailorId: String(approvedProfile._id),
+      tailorName: sakhi.name,
+      categoryId: 'custom',
+      categoryName: 'Custom Design',
+      title: 'Jeans',
+      image: 'https://example.com/jeans.jpg',
+      price: 450,
+      estDays: 1,
+      isAvailable: true
+    });
+    await CommissionConfig.deleteMany({});
+    await CommissionConfig.create({ percent: 0 });
+
+    const quote = await request(app).get('/api/v1/orders/quote').set(auth(customerAToken)).query({
+      sakhiId: String(approvedProfile._id),
+      designId: design.id,
+      deliveryPincode: '226301'
+    });
+    expect(quote.status).toBe(200);
+    expect(quote.body.data).toMatchObject({
+      sakhiId: String(approvedProfile._id),
+      serviceId: null,
+      designId: design.id,
+      stitchingRate: 300,
+      designAdjustment: 150,
+      totalAmount: 450,
+      commissionPercent: 0,
+      commissionAmount: 0,
+      sakhiAmount: 450
+    });
+
+    const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226301',
+      items: [{ quantity: 1, designId: design.id, title: design.title }],
+      measurements: { method: 'fabric-drop' },
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    });
+    expect(response.status).toBe(201);
+    const order = await Order.findById(response.body.data._id);
+    expect(order!.service).toBeNull();
+    expect(order!.pricingSource).toBe('sakhi-profile-design');
+    expect(order!.unitPrice).toBe(300);
+    expect(order!.designAdjustment).toBe(150);
+    expect(order!.totalAmount).toBe(450);
+    expect(order!.commissionAmount).toBe(0);
+    expect(order!.sakhiAmount).toBe(450);
+
+    await CommissionConfig.deleteMany({});
+    await CommissionConfig.create({ percent: 5 });
   });
 
   test('pricing model: a ₹450 order with zero commission pays the Sakhi the full amount', async () => {

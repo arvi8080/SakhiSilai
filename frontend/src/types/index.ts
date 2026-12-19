@@ -149,7 +149,7 @@ export interface Order {
 }
 
 export interface OrderPlacementInput {
-  serviceId: string;
+  serviceId?: string;
   sakhiId: string;
   deliveryPincode: string;
   deliveryAddress: string;

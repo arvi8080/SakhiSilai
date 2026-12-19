@@ -27,7 +27,7 @@ const paginationSchema = z.object({
   status: z.enum(['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected']).optional()
 });
 const createOrderSchema = z.object({
-  serviceId: objectId,
+  serviceId: objectId.optional(),
   sakhiId: objectId,
   deliveryPincode: z.string().regex(/^\d{6}$/),
   items: z.array(orderItemSchema).min(1).max(20),
@@ -37,7 +37,20 @@ const createOrderSchema = z.object({
   deadline: z.string().datetime(),
   deliveryAddress: z.string().trim().min(5).max(500),
   notes: z.string().trim().max(2000).optional()
-}).strict();
+}).strict().refine(input => Boolean(input.serviceId) || input.items.every(item => Boolean(item.designId)), {
+  message: 'A service or a selected design is required to calculate the order price.',
+  path: ['serviceId']
+});
+const quoteSchema = z.object({
+  serviceId: objectId.optional(),
+  sakhiId: objectId,
+  designId: z.string().trim().min(1).max(100).optional(),
+  deliveryPincode: z.string().regex(/^\d{6}$/),
+  quantity: z.coerce.number().int().min(1).max(100).default(1)
+}).strict().refine(input => Boolean(input.serviceId) || Boolean(input.designId), {
+  message: 'A service or a selected design is required to calculate the order price.',
+  path: ['serviceId']
+});
 const transitionSchema = z.object({
   status: z.enum(['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected']),
   note: z.string().trim().max(1000).optional()
@@ -61,6 +74,137 @@ function visibleOrder(order: any, role: string) {
     delete value.advancePaid;
   }
   return value;
+}
+
+class OrderPricingError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string
+  ) {
+    super(message);
+  }
+}
+
+function getWeekStart() {
+  const weekStart = new Date();
+  weekStart.setUTCHours(0, 0, 0, 0);
+  weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+  return weekStart;
+}
+
+async function calculateOrderPricing(input: {
+  serviceId?: string;
+  sakhiId: string;
+  deliveryPincode: string;
+  items: Array<z.infer<typeof orderItemSchema>>;
+}) {
+  const service = input.serviceId
+    ? await Service.findOne({ _id: input.serviceId, isActive: true }).lean()
+    : null;
+  if (input.serviceId && !service) {
+    throw new OrderPricingError('Service not found or inactive.', 404, 'SERVICE_NOT_FOUND');
+  }
+
+  const profile = await SakhiProfile.findOne({ _id: input.sakhiId, isApproved: true }).lean();
+  if (!profile || !profile.servicePincodes?.includes(input.deliveryPincode)) {
+    throw new OrderPricingError('This Sakhi does not serve the order pincode.', 400, 'SAKHI_PINCODE_MISMATCH');
+  }
+  const sakhiUser = await User.findOne({
+    _id: profile.user,
+    role: 'sakhi',
+    isActive: true,
+    isBlocked: { $ne: true }
+  }).lean();
+  if (!sakhiUser) {
+    throw new OrderPricingError('Sakhi is unavailable.', 400, 'SAKHI_UNAVAILABLE');
+  }
+  const currentWeekStart = getWeekStart().getTime();
+  const profileWeekStart = profile.reservationWeekStart
+    ? new Date(profile.reservationWeekStart).getTime()
+    : null;
+  const reservedCount = profileWeekStart === currentWeekStart ? Number(profile.reservedCount) || 0 : 0;
+  if ((Number(profile.capacityPerWeek) || 0) <= reservedCount) {
+    throw new OrderPricingError('Sakhi has reached weekly capacity.', 409, 'SAKHI_CAPACITY_FULL');
+  }
+
+  const designIds = input.items.flatMap(item => item.designId ? [item.designId] : []);
+  const designs = designIds.length
+    ? await TailorDesign.find({
+      id: { $in: designIds },
+      tailorId: String(profile._id),
+      isAvailable: true
+    }).lean()
+    : [];
+  const designsById = new Map(designs.map(design => [design.id, design]));
+  if (designsById.size !== new Set(designIds).size) {
+    throw new OrderPricingError('A selected design is unavailable for this tailor.', 400, 'DESIGN_UNAVAILABLE');
+  }
+  if (!service && designIds.length !== input.items.length) {
+    throw new OrderPricingError('Select a design or an active stitching service with a current rate.', 400, 'PRICE_UNAVAILABLE');
+  }
+
+  let sakhiPrice: any = null;
+  let stitchingRate: number;
+  if (service) {
+    const min = Number(service.priceMin);
+    const max = Number(service.priceMax);
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
+      throw new OrderPricingError('This service does not have a valid price range.', 400, 'PRICE_UNAVAILABLE');
+    }
+    sakhiPrice = await SakhiServicePrice.findOne({
+      sakhi: profile.user,
+      service: service._id,
+      isActive: true
+    }).lean();
+    stitchingRate = Number(sakhiPrice?.price);
+    if (!Number.isFinite(stitchingRate) || stitchingRate <= 0) {
+      throw new OrderPricingError('This Sakhi has no valid active price for the selected service.', 400, 'PRICE_UNAVAILABLE');
+    }
+    if (stitchingRate < min || stitchingRate > max) {
+      throw new OrderPricingError(`Allowed range is ₹${min}–₹${max}.`, 400, 'SAKHI_PRICE_OUT_OF_BAND');
+    }
+  } else {
+    stitchingRate = Number(profile.startingPrice);
+    if (!Number.isFinite(stitchingRate) || stitchingRate <= 0) {
+      throw new OrderPricingError('This Sakhi does not have a valid stitching rate.', 400, 'PRICE_UNAVAILABLE');
+    }
+  }
+
+  let totalQuantity = 0;
+  let designAdjustment = 0;
+  for (const item of input.items) {
+    totalQuantity += item.quantity;
+    if (item.designId) {
+      const designPrice = Number(designsById.get(item.designId)?.price);
+      if (!Number.isFinite(designPrice) || designPrice <= 0) {
+        throw new OrderPricingError('The selected design does not have a valid price.', 400, 'PRICE_UNAVAILABLE');
+      }
+      designAdjustment += Math.max(0, designPrice - stitchingRate) * item.quantity;
+    }
+  }
+  const totalAmount = stitchingRate * totalQuantity + designAdjustment;
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+    throw new OrderPricingError('A valid order price is unavailable.', 400, 'PRICE_UNAVAILABLE');
+  }
+
+  const commissionPercent = await getCommissionPercent();
+  const commissionAmount = Math.round((totalAmount * commissionPercent / 100 + Number.EPSILON) * 100) / 100;
+  const sakhiAmount = Math.round((totalAmount - commissionAmount) * 100) / 100;
+  const firstDesign = input.items[0].designId ? designsById.get(input.items[0].designId) : undefined;
+
+  return {
+    profile,
+    service,
+    sakhiPrice,
+    serviceName: service?.name?.en || firstDesign?.categoryName || '',
+    stitchingRate,
+    designAdjustment,
+    totalAmount,
+    commissionPercent,
+    commissionAmount,
+    sakhiAmount
+  };
 }
 
 async function transitionOwned(req: any, res: any, target: OrderStatus, note?: string) {
@@ -121,55 +265,55 @@ async function transitionOwned(req: any, res: any, target: OrderStatus, note?: s
   res.json({ success: true, data: updated });
 }
 
+orderRouter.get('/quote', requireRole('customer'), asyncHandler(async (req, res) => {
+  const input = quoteSchema.parse(req.query);
+  try {
+    const pricing = await calculateOrderPricing({
+      serviceId: input.serviceId,
+      sakhiId: input.sakhiId,
+      deliveryPincode: input.deliveryPincode,
+      items: [{ quantity: input.quantity, designId: input.designId }]
+    });
+    res.json({
+      success: true,
+      data: {
+        sakhiId: String(pricing.profile._id),
+        serviceId: pricing.service ? String(pricing.service._id) : null,
+        serviceName: pricing.serviceName,
+        designId: input.designId ?? null,
+        stitchingRate: pricing.stitchingRate,
+        designAdjustment: pricing.designAdjustment,
+        totalAmount: pricing.totalAmount,
+        commissionPercent: pricing.commissionPercent,
+        commissionAmount: pricing.commissionAmount,
+        sakhiAmount: pricing.sakhiAmount
+      }
+    });
+  } catch (error) {
+    if (error instanceof OrderPricingError) {
+      res.status(error.status).json({ success: false, message: error.message, code: error.code });
+      return;
+    }
+    throw error;
+  }
+}));
+
 orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => {
   const input = createOrderSchema.parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
-  const service = await Service.findOne({ _id: input.serviceId, isActive: true }).lean();
-  if (!service) {
-    res.status(404).json({ success: false, message: 'Service not found or inactive.', code: 'SERVICE_NOT_FOUND' });
-    return;
-  }
-
-  const profile = await SakhiProfile.findOne({ _id: input.sakhiId, isApproved: true }).lean();
-  if (!profile || !profile.servicePincodes?.includes(input.deliveryPincode)) {
-    res.status(400).json({ success: false, message: 'This Sakhi does not serve the order pincode.', code: 'SAKHI_PINCODE_MISMATCH' });
-    return;
-  }
-  const sakhiUser = await User.findOne({ _id: profile.user, role: 'sakhi', isActive: true, isBlocked: { $ne: true } }).lean();
-  if (!sakhiUser) {
-    res.status(400).json({ success: false, message: 'Sakhi is unavailable.', code: 'SAKHI_UNAVAILABLE' });
-    return;
-  }
-  const designIds = input.items.flatMap(item => item.designId ? [item.designId] : []);
-  if (designIds.length) {
-    const availableDesigns = await TailorDesign.find({
-      id: { $in: designIds },
-      tailorId: String(profile._id),
-      isAvailable: true
-    }).distinct('id');
-    if (availableDesigns.length !== new Set(designIds).size) {
-      res.status(400).json({ success: false, message: 'A selected design is unavailable for this tailor.', code: 'DESIGN_UNAVAILABLE' });
+  let pricing: Awaited<ReturnType<typeof calculateOrderPricing>>;
+  try {
+    pricing = await calculateOrderPricing(input);
+  } catch (error) {
+    if (error instanceof OrderPricingError) {
+      res.status(error.status).json({ success: false, message: error.message, code: error.code });
       return;
     }
-  }
-  const sakhiPrice = await SakhiServicePrice.findOne({ sakhi: profile.user, service: service._id, isActive: true }).lean();
-  if (!sakhiPrice) {
-    res.status(400).json({ success: false, message: 'Sakhi has no active price for this service.', code: 'SAKHI_PRICE_NOT_FOUND' });
-    return;
-  }
-  if (Number(sakhiPrice.price) < Number(service.priceMin) || Number(sakhiPrice.price) > Number(service.priceMax)) {
-    res.status(400).json({ success: false, message: `Allowed range is ₹${service.priceMin}–₹${service.priceMax}.`, code: 'SAKHI_PRICE_OUT_OF_BAND' });
-    return;
+    throw error;
   }
 
-  const commissionPercent = await getCommissionPercent();
-  const quantity = input.items.reduce((sum, item) => {
-    const itemQuantity = typeof item.quantity === 'number' ? item.quantity : 1;
-    return sum + (Number.isFinite(itemQuantity) && itemQuantity > 0 ? itemQuantity : 1);
-  }, 0);
-  const weekStart = new Date();
-  weekStart.setUTCHours(0, 0, 0, 0);
-  weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+  const { profile } = pricing;
+  const weekStart = getWeekStart();
   const capacityFilter: any = {
     _id: profile._id,
     $expr: {
@@ -199,21 +343,18 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
     res.status(409).json({ success: false, message: 'Sakhi has reached weekly capacity.', code: 'SAKHI_CAPACITY_FULL' });
     return;
   }
-  const unitPrice = Number(sakhiPrice.price);
-  const totalAmount = unitPrice * quantity;
-  const commissionAmount = Math.round((totalAmount * commissionPercent / 100 + Number.EPSILON) * 100) / 100;
-  const sakhiAmount = Math.round((totalAmount - commissionAmount) * 100) / 100;
   const now = new Date();
 
   const order = await Order.create({
     orderNumber: `SK-${new Date().getFullYear()}-${randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`,
     customer: auth.userId,
     sakhi: profile._id,
-    service: service._id,
+    service: pricing.service?._id ?? null,
     deliveryPincode: input.deliveryPincode,
-    unitPrice,
-    pricingSource: 'sakhi-service-price',
-    sakhiServicePrice: sakhiPrice._id,
+    unitPrice: pricing.stitchingRate,
+    designAdjustment: pricing.designAdjustment,
+    pricingSource: pricing.service ? 'sakhi-service-price' : 'sakhi-profile-design',
+    sakhiServicePrice: pricing.sakhiPrice?._id,
     items: input.items,
     measurements: input.measurements,
     fabricProvidedBy: input.fabricProvidedBy,
@@ -224,16 +365,16 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
       { status: 'placed', changedBy: auth.userId, at: now, note: 'Order placed' },
       { status: 'assigned', changedBy: auth.userId, at: now, note: 'Assigned to selected Sakhi' }
     ],
-    totalAmount,
+    totalAmount: pricing.totalAmount,
     advancePaid: 0,
-    commissionPercent,
-    commissionAmount,
-    sakhiAmount,
+    commissionPercent: pricing.commissionPercent,
+    commissionAmount: pricing.commissionAmount,
+    sakhiAmount: pricing.sakhiAmount,
     deliveryAddress: input.deliveryAddress,
     notes: input.notes
   });
 
-  await writeAudit({ actor: auth.userId, action: 'order.create', entity: 'Order', entityId: String(order._id), ip: req.ip, meta: { serviceId: input.serviceId, totalAmount } });
+  await writeAudit({ actor: auth.userId, action: 'order.create', entity: 'Order', entityId: String(order._id), ip: req.ip, meta: { serviceId: input.serviceId ?? null, totalAmount: pricing.totalAmount } });
   res.status(201).json({ success: true, data: visibleOrder(order, auth.role) });
 }));
 

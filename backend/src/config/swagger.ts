@@ -88,7 +88,6 @@ const options: swaggerJsdoc.Options = {
         OrderPlacementRequest: {
           type: 'object',
           required: [
-            'serviceId',
             'sakhiId',
             'deliveryPincode',
             'items',
@@ -422,6 +421,25 @@ const options: swaggerJsdoc.Options = {
           },
           responses: {
             '201': { description: 'Order created successfully' }
+          }
+        }
+      },
+      '/api/v1/orders/quote': {
+        get: {
+          summary: 'Calculate the current server-side order price',
+          tags: ['Orders'],
+          parameters: [
+            { name: 'sakhiId', in: 'query', required: true, schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } },
+            { name: 'deliveryPincode', in: 'query', required: true, schema: { type: 'string', pattern: '^\\d{6}$' } },
+            { name: 'serviceId', in: 'query', schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } },
+            { name: 'designId', in: 'query', schema: { type: 'string', example: 'd_a6effa95-2f31-4412-a47b-337b9f0426c7' } },
+            { name: 'quantity', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 1 } }
+          ],
+          responses: {
+            '200': { description: 'Current stitching rate, design adjustment, total, commission and Sakhi payout' },
+            '400': { description: 'Service, design, rate, or pincode is unavailable or invalid' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Customer role required' }
           }
         }
       },

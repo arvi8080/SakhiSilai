@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import type { FabricHandoverMethod, Order, OrderPlacementInput } from '../../types';
+import type { FabricHandoverMethod, Order, OrderPlacementInput, TailorProfile } from '../../types';
 import { PaymentModal } from '../../components/PaymentModal';
 import { imageSource } from '../../utils/imageSource';
-import { fetchOrderableServicesApi, fetchServiceSakhisApi, type OrderableService, type SakhiServiceOffer } from '../../services/api';
+import { fetchOrderableServicesApi, fetchOrderQuoteApi, type OrderableService, type OrderPriceQuote } from '../../services/api';
 import {
   Scissors,
   MapPin,
@@ -28,29 +28,55 @@ interface CreateOrderPageProps {
   onOrderCreated: (orderId: string) => void;
 }
 
-export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
-  tailorId,
+export const CreateOrderPage: React.FC<CreateOrderPageProps> = props => {
+  const { tailors } = useData();
+  const tailor = tailors.find(item => item.id === props.tailorId);
+  if (!tailor) {
+    return (
+      <div role="alert" className="mx-auto max-w-xl rounded-2xl border border-amber-300 bg-amber-50 p-6 text-center">
+        <p className="font-bold text-stone-900">Tailor profile unavailable. Please return to the tailor list and select an available profile.</p>
+        <button
+          type="button"
+          onClick={() => props.setActiveTab('find_tailors')}
+          className="mt-4 rounded-xl bg-[#1B4D3E] px-5 py-3 font-bold text-white"
+        >
+          Return to tailor list
+        </button>
+      </div>
+    );
+  }
+  return <CreateOrderForm {...props} tailor={tailor} />;
+};
+
+interface CreateOrderFormProps extends CreateOrderPageProps {
+  tailor: TailorProfile;
+}
+
+const CreateOrderForm: React.FC<CreateOrderFormProps> = ({
+  tailor,
   preSelectedDesignId,
   setActiveTab,
   onOrderCreated
 }) => {
-  const { tailors, designs, measurements, createOrder, updateOrderPayment, selectedVillage, selectedDistrict, selectedState } = useData();
+  const { designs, measurements, createOrder, updateOrderPayment, selectedVillage, selectedDistrict, selectedState } = useData();
   const { currentUser } = useAuth();
   const { t, lang } = useLanguage();
 
-  const tailor = tailors.find(t => t.id === tailorId) || tailors[0];
-  const selectedDesign = designs.find(d => d.id === preSelectedDesignId) || designs.find(d => d.tailorId === tailor.id);
+  const selectedDesign = preSelectedDesignId
+    ? designs.find(d => d.id === preSelectedDesignId && d.tailorId === tailor.id)
+    : designs.find(d => d.tailorId === tailor.id);
 
   // Form State
   const [selectedDesignId, setSelectedDesignId] = useState<string>(selectedDesign?.id || '');
   const [orderableServices, setOrderableServices] = useState<OrderableService[]>([]);
   const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [serviceCatalogError, setServiceCatalogError] = useState('');
   const [deliveryPincode, setDeliveryPincode] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [serviceError, setServiceError] = useState('');
-  const [serviceOffer, setServiceOffer] = useState<SakhiServiceOffer | null>(null);
+  const [orderQuote, setOrderQuote] = useState<OrderPriceQuote | null>(null);
   const [isLoadingServices, setIsLoadingServices] = useState(true);
-  const [isLoadingOffer, setIsLoadingOffer] = useState(false);
+  const [isLoadingQuote, setIsLoadingQuote] = useState(false);
   const [handoverMethod, setHandoverMethod] = useState<FabricHandoverMethod>('customer_drop');
   const [measurementType, setMeasurementType] = useState<'saved' | 'manual' | 'drop'>('drop');
   const [selectedMeasurementId, setSelectedMeasurementId] = useState<string>(measurements[0]?.id || '');
@@ -70,8 +96,9 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
   const orderIdempotencyKey = useRef(crypto.randomUUID());
 
   const activeDesign = designs.find(d => d.id === selectedDesignId) || selectedDesign;
-  const price = serviceOffer?.price ?? 0;
+  const price = orderQuote?.totalAmount ?? null;
   const selectedService = orderableServices.find(service => service.id === selectedServiceId);
+  const isDesignPricingSelection = selectedServiceId.startsWith('design:');
   const isSameVillage = tailor.village.toLowerCase() === selectedVillage.toLowerCase();
 
   // Delivery Availability simulation: Available if delivery runner active in district
@@ -85,7 +112,7 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
         setOrderableServices(services);
       })
       .catch(error => {
-        if (active) setServiceError(error instanceof Error ? error.message : 'Could not load available stitching services');
+        if (active) setServiceCatalogError(error instanceof Error ? error.message : 'Could not load available stitching services');
       })
       .finally(() => {
         if (active) setIsLoadingServices(false);
@@ -94,47 +121,63 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!orderableServices.length) return;
+    if (isLoadingServices || serviceCatalogError) return;
     const category = activeDesign?.categoryId.toLowerCase();
-    const recommended = orderableServices.find(service => service.category.toLowerCase() === category) || orderableServices[0];
-    setSelectedServiceId(current => current || recommended.id);
-  }, [orderableServices, activeDesign?.categoryId]);
+    const categoryMatch = orderableServices.find(service => service.category.toLowerCase() === category);
+    const designOption = activeDesign && !categoryMatch
+      ? `design:${activeDesign.id}`
+      : '';
+    const recommended = categoryMatch?.id || designOption || orderableServices[0]?.id || '';
+    setSelectedServiceId(current => {
+      if (current.startsWith('design:') && designOption) return designOption;
+      if (current && orderableServices.some(service => service.id === current)) return current;
+      return recommended;
+    });
+  }, [isLoadingServices, serviceCatalogError, orderableServices, activeDesign?.categoryId, activeDesign?.id]);
 
   useEffect(() => {
     if (!selectedServiceId || !/^\d{6}$/.test(deliveryPincode)) {
-      setServiceOffer(null);
-      setIsLoadingOffer(false);
+      setOrderQuote(null);
+      setIsLoadingQuote(false);
       setServiceError('');
       return;
     }
 
     let active = true;
-    setServiceOffer(null);
-    setIsLoadingOffer(true);
+    setOrderQuote(null);
+    setIsLoadingQuote(true);
     setServiceError('');
-    fetchServiceSakhisApi(selectedServiceId, deliveryPincode)
-      .then(offers => {
+    const designId = activeDesign?.tailorId === tailor.id ? activeDesign.id : undefined;
+    fetchOrderQuoteApi({
+      sakhiId: tailor.id,
+      deliveryPincode,
+      ...(isDesignPricingSelection ? {} : { serviceId: selectedServiceId }),
+      ...(designId ? { designId } : {})
+    })
+      .then(quote => {
         if (!active) return;
-        const offer = offers.find(item => item.sakhiId === tailor.id);
-        setServiceOffer(offer || null);
-        if (!offer) setServiceError('This tailor does not offer the selected service for this pincode.');
+        if (quote.sakhiId !== tailor.id) {
+          throw new Error('The price quote does not belong to the selected tailor.');
+        }
+        setOrderQuote(quote);
       })
       .catch(error => {
-        if (active) setServiceError(error instanceof Error ? error.message : 'Could not check tailor availability');
+        if (active) setServiceError(error instanceof Error ? error.message : 'Price unavailable for this selection');
       })
       .finally(() => {
-        if (active) setIsLoadingOffer(false);
+        if (active) setIsLoadingQuote(false);
       });
     return () => { active = false; };
-  }, [selectedServiceId, deliveryPincode, tailor.id]);
+  }, [selectedServiceId, deliveryPincode, tailor.id, activeDesign?.id, activeDesign?.tailorId, isDesignPricingSelection]);
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
-    if (!selectedService || !serviceOffer || !/^\d{6}$/.test(deliveryPincode) || deliveryAddress.trim().length < 5) {
-      setSubmitError('Select an available service, enter a valid six-digit pincode, and provide a delivery address.');
+    if (!orderQuote || (!selectedService && !isDesignPricingSelection) || !/^\d{6}$/.test(deliveryPincode) || deliveryAddress.trim().length < 5) {
+      setSubmitError('Price unavailable. Select a valid service or design, enter a valid six-digit pincode, and provide a delivery address.');
       return;
     }
+    const quotedPrice = orderQuote.totalAmount;
     setIsSubmitting(true);
     setSubmitError('');
 
@@ -150,13 +193,15 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
       }
 
       const placement: OrderPlacementInput = {
-        serviceId: selectedService.id,
+        ...(selectedService ? { serviceId: selectedService.id } : {}),
         sakhiId: tailor.id,
         deliveryPincode,
         deliveryAddress: deliveryAddress.trim(),
         items: [{
           quantity: 1,
-          ...(activeDesign ? { designId: activeDesign.id, title: activeDesign.title } : { title: selectedService.nameEn })
+          ...(activeDesign
+            ? { designId: activeDesign.id, title: activeDesign.title }
+            : { title: selectedService?.nameEn || 'Custom stitching' })
         }],
         measurements: measurementData,
         fabricProvidedBy: 'customer',
@@ -180,13 +225,13 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
       tailorName: tailor.name,
       tailorVillage: tailor.village,
       tailorPhone: tailor.phone,
-      categoryId: selectedService.category,
-      categoryName: selectedService.nameEn,
-      designTitle: activeDesign ? activeDesign.title : selectedService.nameEn,
+      categoryId: selectedService?.category || activeDesign?.categoryId || 'custom',
+      categoryName: selectedService?.nameEn || activeDesign?.categoryName || 'Design-specific stitching',
+      designTitle: activeDesign ? activeDesign.title : selectedService?.nameEn || 'Custom Stitching',
       designImage: activeDesign?.image,
-      price,
+      price: quotedPrice,
       paymentMethod,
-      advancePaid: paymentMethod === 'partial_advance' ? 200 : paymentMethod === 'upi' ? price : 0,
+      advancePaid: paymentMethod === 'partial_advance' ? 200 : paymentMethod === 'upi' ? quotedPrice : 0,
       paymentStatus: paymentMethod === 'upi' ? 'fully_paid' : paymentMethod === 'partial_advance' ? 'advance_paid' : 'pending',
       handoverMethod,
       hasDeliveryAvailable: isDeliveryAvailable,
@@ -240,7 +285,7 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
           <div className="bg-stone-50 p-3 rounded-2xl border border-stone-200 text-right">
             <span className="text-[10px] text-stone-400 font-bold uppercase block">Total Price</span>
             <span className="font-black text-2xl text-[#D9534F]">
-              {price > 0 ? `₹${price}` : isLoadingOffer ? 'Checking…' : '—'}
+              {isLoadingQuote ? 'Checking rate…' : price === null ? 'Price unavailable' : `₹${price}`}
             </span>
           </div>
         </div>
@@ -282,20 +327,41 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
                 value={selectedServiceId}
                 onChange={event => {
                   setSelectedServiceId(event.target.value);
-                  setServiceOffer(null);
+                  setOrderQuote(null);
                 }}
-                disabled={isLoadingServices || orderableServices.length === 0}
+                disabled={isLoadingServices || (orderableServices.length === 0 && !activeDesign)}
                 className="w-full bg-white border border-stone-300 rounded-xl p-2.5 text-xs font-medium"
               >
                 <option value="">{isLoadingServices ? 'Loading services…' : 'Choose a stitching service'}</option>
                 {orderableServices.map(service => (
                   <option key={service.id} value={service.id}>
-                    {lang === 'hi' ? service.nameHi : service.nameEn} (₹{service.priceMin}–₹{service.priceMax})
+                    {lang === 'hi' ? service.nameHi : service.nameEn}
+                    {service.priceMin !== null && service.priceMax !== null
+                      ? ` (range ₹${service.priceMin}–₹${service.priceMax})`
+                      : ' (rate will be verified)'}
                   </option>
                 ))}
+                {isDesignPricingSelection && activeDesign && (
+                  <option value={`design:${activeDesign.id}`}>
+                    {activeDesign.categoryName} — {activeDesign.title}
+                  </option>
+                )}
               </select>
-              {selectedService && <p className="text-[10px] text-stone-500">The total uses this tailor’s current price for the selected service, not the design reference price.</p>}
+              {!isLoadingServices && !serviceCatalogError && orderableServices.length === 0 && activeDesign && (
+                <p className="text-[10px] text-stone-500">
+                  No active service catalog is configured. You can request this tailor’s saved design using the MongoDB profile and design prices.
+                </p>
+              )}
+              {serviceCatalogError && <p role="alert" className="text-xs font-semibold text-red-700">{serviceCatalogError}</p>}
               {serviceError && <p role="alert" className="text-xs font-semibold text-red-700">{serviceError}</p>}
+              {orderQuote && (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl bg-stone-50 p-3 text-xs">
+                  <dt>Stitching service</dt><dd className="text-right font-semibold">{orderQuote.serviceName}</dd>
+                  <dt>Tailor&apos;s stitching rate</dt><dd className="text-right font-semibold">₹{orderQuote.stitchingRate}</dd>
+                  <dt>Design-related additional charge</dt><dd className="text-right font-semibold">₹{orderQuote.designAdjustment}</dd>
+                  <dt className="font-bold">Final total</dt><dd className="text-right font-black">₹{orderQuote.totalAmount}</dd>
+                </dl>
+              )}
             </div>
           </div>
 
@@ -490,7 +556,7 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
                 value={deliveryPincode}
                 onChange={event => {
                   setDeliveryPincode(event.target.value.replace(/\D/g, '').slice(0, 6));
-                  setServiceOffer(null);
+                  setOrderQuote(null);
                 }}
                 placeholder="Six-digit pincode"
                 className="w-full bg-stone-50 border border-stone-300 rounded-xl p-2.5 text-xs font-semibold"
@@ -567,14 +633,16 @@ export const CreateOrderPage: React.FC<CreateOrderPageProps> = ({
           {/* CONFIRM ORDER BUTTON */}
           <div className="pt-6 border-t border-stone-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-xs text-stone-500">
-              Zero commission platform. Tailor receives 100% of ₹{price}.
+              {orderQuote
+                ? `Platform commission (${orderQuote.commissionPercent}%): ₹${orderQuote.commissionAmount}. Tailor payout (${100 - orderQuote.commissionPercent}%): ₹${orderQuote.sakhiAmount}.`
+                : 'Price unavailable. Commission and payout will appear after a valid price quote is loaded.'}
             </div>
 
             {submitError && <p role="alert" className="w-full text-sm font-semibold text-red-700 sm:w-auto">{submitError}</p>}
 
             <button
               type="submit"
-              disabled={isSubmitting || !serviceOffer || !selectedService || !/^\d{6}$/.test(deliveryPincode) || deliveryAddress.trim().length < 5}
+              disabled={isSubmitting || !orderQuote || (!selectedService && !isDesignPricingSelection) || !/^\d{6}$/.test(deliveryPincode) || deliveryAddress.trim().length < 5}
               className="w-full sm:w-auto px-8 py-4 bg-[#D9534F] hover:bg-[#C93B37] disabled:cursor-wait disabled:opacity-70 text-white font-extrabold text-base rounded-2xl shadow-xl transition active:scale-95 flex items-center justify-center gap-2"
             >
               {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <ArrowRight className="w-5 h-5" />}

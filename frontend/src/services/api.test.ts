@@ -4,7 +4,7 @@ import {
   clearAccessToken,
   createApiOrder,
   fetchOrderableServicesApi,
-  fetchServiceSakhisApi,
+  fetchOrderQuoteApi,
   fetchAdminStats,
   loginUserApi,
   registerTailorApi,
@@ -203,7 +203,7 @@ describe('email and password auth API paths', () => {
         notes: 'Requested appointment'
       };
 
-      it('loads live stitching services and the selected Sakhi rate for the entered pincode', async () => {
+      it('maps MongoDB service fields and loads the server-calculated design quote', async () => {
         const fetchMock = vi.fn()
           .mockResolvedValueOnce(new Response(JSON.stringify({
             success: true,
@@ -218,14 +218,61 @@ describe('email and password auth API paths', () => {
           }), { status: 200 }))
           .mockResolvedValueOnce(new Response(JSON.stringify({
             success: true,
-            data: [{ sakhiId: orderInput.sakhiId, price: 450, estimatedDays: 4 }]
+            data: {
+              sakhiId: orderInput.sakhiId,
+              serviceId: null,
+              serviceName: 'Custom Design',
+              designId: 'design-1',
+              stitchingRate: 300,
+              designAdjustment: 150,
+              totalAmount: 450,
+              commissionPercent: 0,
+              commissionAmount: 0,
+              sakhiAmount: 450
+            }
           }), { status: 200 }));
         vi.stubGlobal('fetch', fetchMock);
 
         await expect(fetchOrderableServicesApi()).resolves.toMatchObject([{ id: orderInput.serviceId, category: 'blouse' }]);
-        await expect(fetchServiceSakhisApi(orderInput.serviceId, orderInput.deliveryPincode))
-          .resolves.toEqual([{ sakhiId: orderInput.sakhiId, price: 450, estimatedDays: 4 }]);
-        expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/services/${orderInput.serviceId}/sakhis?pincode=226301`);
+        await expect(fetchOrderQuoteApi({
+          sakhiId: orderInput.sakhiId,
+          deliveryPincode: orderInput.deliveryPincode,
+          designId: 'design-1'
+        })).resolves.toMatchObject({
+          stitchingRate: 300,
+          designAdjustment: 150,
+          totalAmount: 450,
+          commissionPercent: 0,
+          commissionAmount: 0,
+          sakhiAmount: 450
+        });
+        expect(fetchMock.mock.calls[1][0]).toBe(
+          `${API_BASE_URL}/orders/quote?sakhiId=${orderInput.sakhiId}&deliveryPincode=226301&quantity=1&designId=design-1`
+        );
+      });
+
+      it('keeps an empty service catalog empty without inventing options or prices', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+          success: true,
+          data: []
+        }), { status: 200 })));
+
+        await expect(fetchOrderableServicesApi()).resolves.toEqual([]);
+      });
+
+      it('surfaces a missing current service rate instead of returning a zero quote', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+          success: false,
+          message: 'This Sakhi has no valid active price for the selected service.',
+          code: 'PRICE_UNAVAILABLE'
+        }), { status: 400 })));
+        setAccessToken('customer-token');
+
+        await expect(fetchOrderQuoteApi({
+          sakhiId: orderInput.sakhiId,
+          deliveryPincode: orderInput.deliveryPincode,
+          serviceId: orderInput.serviceId
+        })).rejects.toThrow('This Sakhi has no valid active price');
       });
 
       it('posts only the strict backend DTO and uses authenticated POST /orders', async () => {
