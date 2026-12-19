@@ -1,7 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../data/db.js';
+import { User } from '../models/User.js';
 
 export const adminRouter = Router();
+
+interface CustomerStats {
+  totalCustomers: number;
+  verifiedCustomers: number;
+}
 
 // GET /api/admin/tailors
 adminRouter.get('/tailors', (_req: Request, res: Response) => {
@@ -9,17 +15,38 @@ adminRouter.get('/tailors', (_req: Request, res: Response) => {
 });
 
 // GET /api/admin/stats
-adminRouter.get('/stats', (_req: Request, res: Response) => {
+adminRouter.get('/stats', async (_req: Request, res: Response) => {
+  const [customerStats] = await User.aggregate<CustomerStats>([
+    { $match: { role: 'customer' } },
+    {
+      $group: {
+        _id: null,
+        totalCustomers: { $sum: 1 },
+        verifiedCustomers: {
+          $sum: { $cond: [{ $eq: ['$phoneVerified', true] }, 1, 0] }
+        }
+      }
+    }
+  ]);
+  const totalCustomers = customerStats?.totalCustomers ?? 0;
+  const verifiedCustomers = customerStats?.verifiedCustomers ?? 0;
+
   const verifiedTailors = db.tailors.filter(t => t.isVerified);
   const pendingTailors = db.tailors.filter(t => !t.isVerified);
   const activeOrders = db.orders.filter(o => o.status !== 'completed' && o.status !== 'cancelled');
   const completedOrders = db.orders.filter(o => o.status === 'completed');
   const totalRevenue = db.orders.reduce((sum, o) => sum + (o.status === 'completed' ? o.price : 0), 0);
 
+  res.set('Cache-Control', 'no-store');
   res.json({
     success: true,
     data: {
-      totalCustomers: db.users.filter(u => u.role === 'customer').length,
+      totalCustomers,
+      verifiedCustomers,
+      unverifiedCustomers: totalCustomers - verifiedCustomers,
+      verifiedCustomerPercentage: totalCustomers === 0
+        ? 0
+        : Math.round((verifiedCustomers / totalCustomers) * 100),
       totalTailors: db.tailors.length,
       verifiedTailors: verifiedTailors.length,
       pendingTailors: pendingTailors.length,

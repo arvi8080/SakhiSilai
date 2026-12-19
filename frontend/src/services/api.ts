@@ -331,6 +331,13 @@ export async function acceptApiQuoteOffer(requestId: string, offerId: string) {
 }
 
 // Admin API
+export interface AdminStats {
+  totalCustomers: number;
+  verifiedCustomers: number;
+  unverifiedCustomers: number;
+  verifiedCustomerPercentage: number;
+}
+
 export async function verifyTailorApi(tailorId: string, isVerified: boolean) {
   const res = await authenticatedFetch(`${API_BASE_URL}/admin/tailors/${tailorId}/verify`, {
     method: 'POST',
@@ -344,16 +351,22 @@ export async function verifyTailorApi(tailorId: string, isVerified: boolean) {
   return result.data as TailorProfile;
 }
 
-export async function fetchAdminStats() {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/admin/stats`);
-    if (!res.ok) throw new Error('Failed to fetch admin stats');
-    const data = await res.json();
-    return data.data;
-  } catch (err) {
-    console.warn('Backend API admin stats fallback to local state:', err);
-    return null;
+export async function fetchAdminStats(): Promise<AdminStats> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/admin/stats`, { cache: 'no-store' });
+  const result = await res.json();
+  const stats = result?.data;
+  if (
+    !res.ok
+    || !result?.success
+    || !stats
+    || !Number.isInteger(stats.totalCustomers)
+    || !Number.isInteger(stats.verifiedCustomers)
+    || !Number.isInteger(stats.unverifiedCustomers)
+    || !Number.isFinite(stats.verifiedCustomerPercentage)
+  ) {
+    throw new Error(result?.message || 'Could not load dashboard statistics');
   }
+  return stats as AdminStats;
 }
 
 export async function fetchComplaintsApi() {

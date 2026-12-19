@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -22,7 +22,7 @@ import {
   Lock
 } from 'lucide-react';
 import type { OrderStatus } from '../../types';
-import { broadcastNotificationApi } from '../../services/api';
+import { broadcastNotificationApi, fetchAdminStats, type AdminStats } from '../../services/api';
 import { imageSource } from '../../utils/imageSource';
 
 interface AdminDashboardPageProps {
@@ -69,6 +69,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   const [activeAdminTab, setActiveAdminTab] = useState<AdminTab>('dashboard');
   const [tailorVerificationError, setTailorVerificationError] = useState<string | null>(null);
   const [verifyingTailorId, setVerifyingTailorId] = useState<string | null>(null);
+  const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadStats = async () => {
+      try {
+        const stats = await fetchAdminStats();
+        if (active) {
+          setAdminStats(stats);
+          setStatsError(null);
+        }
+      } catch (error) {
+        if (active) {
+          console.error('Could not load admin dashboard statistics:', error);
+          setAdminStats(null);
+          setStatsError('Could not load dashboard statistics');
+        }
+      }
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void loadStats();
+    };
+
+    void loadStats();
+    const intervalId = window.setInterval(() => void loadStats(), 30_000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, []);
 
   // Filters & State
   const [tailorSubFilter, setTailorSubFilter] = useState<'all' | 'pending' | 'verified' | 'suspended'>('all');
@@ -200,7 +234,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   const navItems = [
     { id: 'dashboard', label: lang === 'hi' ? 'डैशबोर्ड' : 'Dashboard', icon: LayoutDashboard, badge: null },
     { id: 'tailors', label: lang === 'hi' ? 'दर्जी प्रबंधन' : 'Tailors', icon: UserCheck, badge: pendingTailors.length },
-    { id: 'customers', label: lang === 'hi' ? 'ग्राहक' : 'Customers', icon: Users, badge: customers.length },
+    { id: 'customers', label: lang === 'hi' ? 'ग्राहक' : 'Customers', icon: Users, badge: adminStats?.totalCustomers ?? 0 },
     { id: 'orders', label: lang === 'hi' ? 'ऑर्डर्स' : 'Orders', icon: Package, badge: activeOrders.length },
     { id: 'complaints', label: lang === 'hi' ? 'शिकायतें' : 'Complaints', icon: AlertTriangle, badge: openComplaints.length, highlight: openComplaints.length > 0 },
     { id: 'locations', label: lang === 'hi' ? 'सेवा क्षेत्र (Locations)' : 'Locations', icon: MapPin, badge: null },
@@ -337,8 +371,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                     <span className="text-[11px] font-extrabold uppercase">Total Customers</span>
                     <Users className="w-4 h-4 text-blue-500" />
                   </div>
-                  <p className="text-2xl sm:text-3xl font-black text-stone-900">{customers.length}</p>
-                  <span className="text-[10px] text-emerald-600 font-bold block">100% Verified Users</span>
+                  <p className="text-2xl sm:text-3xl font-black text-stone-900">{adminStats?.totalCustomers ?? '—'}</p>
+                  <span className={`text-[10px] font-bold block ${statsError ? 'text-red-600' : 'text-emerald-600'}`}>
+                    {statsError
+                      ? 'Statistics unavailable'
+                      : adminStats
+                        ? `${adminStats.verifiedCustomerPercentage}% Verified Users`
+                        : 'Loading statistics...'}
+                  </span>
                 </div>
 
                 <div className="bg-white p-4 sm:p-5 rounded-3xl border border-stone-200 shadow-sm space-y-1">
@@ -599,7 +639,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                   <p className="text-xs text-stone-500">View customer profiles, monitor activity, and manage block status.</p>
                 </div>
                 <span className="text-xs font-bold bg-stone-100 px-3 py-1.5 rounded-full text-stone-700">
-                  Total Customers: {customers.length}
+                  Total Customers: {adminStats?.totalCustomers ?? '—'}
                 </span>
               </div>
 

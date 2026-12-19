@@ -469,6 +469,9 @@ const options: swaggerJsdoc.Options = {
                         type: 'object',
                         properties: {
                           totalCustomers: { type: 'integer', example: 1 },
+                          verifiedCustomers: { type: 'integer', example: 0 },
+                          unverifiedCustomers: { type: 'integer', example: 1 },
+                          verifiedCustomerPercentage: { type: 'number', example: 0 },
                           totalTailors: { type: 'integer', example: 2 },
                           verifiedTailors: { type: 'integer', example: 2 },
                           totalOrders: { type: 'integer', example: 3 },

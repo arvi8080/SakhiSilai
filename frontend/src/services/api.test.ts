@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { API_BASE_URL, loginUserApi, registerUserApi } from './api';
+import { API_BASE_URL, fetchAdminStats, loginUserApi, registerUserApi } from './api';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -37,6 +37,7 @@ describe('email and password auth API paths', () => {
       body: JSON.stringify(registration),
       credentials: 'include'
     });
+
     expect(result).toMatchObject({ success: true, token: 'test-access-token' });
   });
 
@@ -55,6 +56,37 @@ describe('email and password auth API paths', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ emailOrPhone: 'test@example.com', password: 'Test-Password-123' }),
       credentials: 'include'
+    });
+  });
+
+  describe('admin statistics API', () => {
+    it('returns customer counts and verification percentage without using cached data', async () => {
+      const stats = {
+        totalCustomers: 1,
+        verifiedCustomers: 0,
+        unverifiedCustomers: 1,
+        verifiedCustomerPercentage: 0
+      };
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        success: true,
+        data: stats
+      }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(fetchAdminStats()).resolves.toEqual(stats);
+      expect(fetchMock).toHaveBeenCalledWith(`${API_BASE_URL}/admin/stats`, expect.objectContaining({
+        cache: 'no-store',
+        credentials: 'include'
+      }));
+    });
+
+    it('surfaces a malformed statistics response instead of falling back to local state', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        success: true,
+        data: { totalCustomers: 0 }
+      }), { status: 200 })));
+
+      await expect(fetchAdminStats()).rejects.toThrow('Could not load dashboard statistics');
     });
   });
 });
