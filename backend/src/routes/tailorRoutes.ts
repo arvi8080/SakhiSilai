@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db } from '../data/db.js';
 import { computeHyperlocalMatches } from '../services/matchingService.js';
 import { AuthenticatedRequest, asyncHandler, requireAuth, requireRole } from '../middleware/auth.js';
-import type { DesignCatalogItem } from '../types/index.js';
+import type { DesignCatalogItem, TailorProfile } from '../types/index.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
 import { TailorDesign } from '../models/TailorDesign.js';
 
@@ -25,15 +25,31 @@ const designInputSchema = z.object({
 
 interface ProfileUser {
   name: string;
+  phone: string;
   role: string;
   isActive: boolean;
   isBlocked: boolean;
+  avatar?: string;
 }
 
 interface ProfileWithUser {
   _id: unknown;
   isApproved: boolean;
   user: ProfileUser;
+  state: string;
+  district: string;
+  village: string;
+  areaLabel?: string;
+  bio?: string;
+  experienceYears?: number;
+  rating?: number;
+  ratingCount?: number;
+  completedOrders?: number;
+  capacityPerWeek?: number;
+  reservedCount?: number;
+  startingPrice?: number;
+  skills?: string[];
+  createdAt?: Date;
 }
 
 function isActiveApprovedProfile(value: unknown): value is ProfileWithUser {
@@ -65,6 +81,36 @@ function toDesignCatalogItem(design: DesignCatalogItem, tailorName: string): Des
   };
 }
 
+function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
+  return {
+    id: String(profile._id),
+    userId: String((profile.user as ProfileUser & { _id?: unknown })._id || ''),
+    name: profile.user.name,
+    phone: profile.user.phone || '',
+    avatar: profile.user.avatar || '',
+    state: profile.state,
+    district: profile.district,
+    village: profile.village,
+    addressApprox: profile.areaLabel || '',
+    bio: profile.bio || '',
+    experienceYears: Number(profile.experienceYears) || 0,
+    rating: Number(profile.rating) || 0,
+    reviewCount: Number(profile.ratingCount) || 0,
+    completedOrdersCount: Number(profile.completedOrders) || 0,
+    availability: 'available',
+    maxActiveOrders: Number(profile.capacityPerWeek) || 0,
+    currentActiveOrders: Number(profile.reservedCount) || 0,
+    servicesOffered: [],
+    startingPrice: Number(profile.startingPrice) || 300,
+    estCompletionDays: 3,
+    skills: profile.skills || [],
+    galleryImages: [],
+    isVerified: true,
+    applicationStatus: 'approved',
+    joinedDate: profile.createdAt instanceof Date ? profile.createdAt.toISOString().slice(0, 10) : ''
+  };
+}
+
 // GET /api/tailors
 tailorRouter.get('/', (_req: Request, res: Response) => {
   const tailors = db.tailors;
@@ -84,15 +130,23 @@ tailorRouter.get('/me', requireAuth, requireRole('tailor'), (req: Request, res: 
 });
 
 // GET /api/tailors/nearby
-tailorRouter.get('/nearby', (req: Request, res: Response) => {
-  const state = (req.query.state as string) || 'Uttar Pradesh';
-  const district = (req.query.district as string) || 'Lucknow';
-  const village = (req.query.village as string) || 'Mohanlalganj';
-
-  const allTailors = db.tailors;
+tailorRouter.get('/nearby', asyncHandler(async (req: Request, res: Response) => {
+  const queryValue = (value: unknown, fallback: string) =>
+    typeof value === 'string' && value.trim() ? value.trim() : fallback;
+  const state = queryValue(req.query.state, 'Uttar Pradesh');
+  const district = queryValue(req.query.district, 'Lucknow');
+  const village = queryValue(req.query.village, 'Mohanlalganj');
+  const profiles = await SakhiProfile.find({ isApproved: true })
+    .populate('user', 'name phone avatar role isActive isBlocked')
+    .lean();
+  const allTailors = profiles
+    .filter(isActiveApprovedProfile)
+    .filter(profile => [profile.state, profile.district, profile.village]
+      .every(value => typeof value === 'string' && value.trim()))
+    .map(toTailorLocationProfile);
   const matches = computeHyperlocalMatches(allTailors, state, district, village);
   res.json({ success: true, count: matches.length, data: matches });
-});
+}));
 
 // GET /api/tailors/designs
 tailorRouter.get('/designs', asyncHandler(async (_req: Request, res: Response) => {

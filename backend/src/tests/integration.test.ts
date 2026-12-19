@@ -316,6 +316,23 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(await mongoose.connection.collection('designs').countDocuments({ id: created.body.data.id })).toBe(0);
   });
 
+  test('nearby tailor search uses approved MongoDB profiles with location filtering', async () => {
+    const response = await request(app)
+      .get('/api/v1/tailors/nearby')
+      .query({ state: 'UP', district: 'D', village: 'A' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(2);
+    expect(response.body.data[0].tailor).toMatchObject({
+      id: String(approvedProfile._id),
+      userId: String(sakhi._id),
+      name: 'Approved Sakhi',
+      isVerified: true
+    });
+    expect(response.body.data[0].tier).toBe('same_village');
+    expect(response.body.data[1].tier).toBe('nearby_area');
+  });
+
   test('production refresh cookies support the cross-origin frontend', async () => {
     const originalNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';

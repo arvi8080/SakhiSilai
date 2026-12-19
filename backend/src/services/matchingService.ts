@@ -12,23 +12,38 @@ export interface TailorLocationData {
   servicesOffered: string[];
 }
 
+function normalizedLocation(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
 export function computeHyperlocalMatches(
   tailors: TailorLocationData[],
   userState: string,
   userDistrict: string,
   userVillage: string
 ) {
-  return tailors
-    .filter(t => t.isVerified && t.currentActiveOrders < t.maxActiveOrders && t.availability !== 'unavailable')
-    .map(t => {
-      const isSameVillage =
-        t.state.toLowerCase() === userState.toLowerCase() &&
-        t.district.toLowerCase() === userDistrict.toLowerCase() &&
-        t.village.toLowerCase() === userVillage.toLowerCase();
+  const normalizedState = normalizedLocation(userState);
+  const normalizedDistrict = normalizedLocation(userDistrict);
+  const normalizedVillage = normalizedLocation(userVillage);
 
-      const isSameDistrict =
-        t.state.toLowerCase() === userState.toLowerCase() &&
-        t.district.toLowerCase() === userDistrict.toLowerCase();
+  return tailors
+    .filter(t => t &&
+      t.isVerified &&
+      Number(t.currentActiveOrders) < Number(t.maxActiveOrders) &&
+      t.availability !== 'unavailable' &&
+      normalizedLocation(t.state) !== '' &&
+      normalizedLocation(t.district) !== '' &&
+      normalizedLocation(t.village) !== '')
+    .map(t => {
+      const tailorState = normalizedLocation(t.state);
+      const tailorDistrict = normalizedLocation(t.district);
+      const tailorVillage = normalizedLocation(t.village);
+      const isSameVillage = tailorState === normalizedState &&
+        tailorDistrict === normalizedDistrict &&
+        tailorVillage === normalizedVillage;
+
+      const isSameDistrict = tailorState === normalizedState &&
+        tailorDistrict === normalizedDistrict;
 
       let score = 50;
       let tier = 'other';
@@ -45,7 +60,7 @@ export function computeHyperlocalMatches(
       }
 
       if (t.availability === 'available') score += 10;
-      score += t.rating * 2;
+      score += (Number(t.rating) || 0) * 2;
 
       return {
         tailor: t,
