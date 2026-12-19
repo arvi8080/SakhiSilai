@@ -181,10 +181,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     {new Date(completedReceipt.timestamp).toLocaleString()}
                   </span>
                 </div>
-                <div className="flex justify-between pt-1">
-                  <span className="text-stone-700 font-bold">Tailor Direct Payout</span>
-                  <span className="font-extrabold text-[#D9534F]">100% Direct to {tailorName}</span>
-                </div>
               </div>
 
               <button
