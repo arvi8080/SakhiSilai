@@ -555,19 +555,21 @@ export async function registerUserApi(userData: RegistrationInput) {
 }
 
 export async function registerTailorApi(application: {
-  addressApprox: string;
   bio: string;
   experienceYears: number;
-  servicesOffered: string[];
   startingPrice: number;
+  skills: string[];
 }) {
-  const res = await authenticatedFetch(`${API_BASE_URL}/auth/register-tailor`, {
+  const res = await authenticatedFetch(`${API_BASE_URL}/sakhis/applications`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(application)
+    body: JSON.stringify(application),
+    cache: 'no-store'
   });
   const result = await res.json();
-  if (!res.ok || !result.success) throw new Error(result.message || 'Tailor application could not be submitted.');
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Tailor application could not be submitted.');
+  }
   return result.data;
 }
 

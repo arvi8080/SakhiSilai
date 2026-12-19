@@ -45,6 +45,7 @@ export const CustomerDashboardPage: React.FC<CustomerDashboardPageProps> = ({ se
   const [showTailorModal, setShowTailorModal] = useState(false);
   const [tailorExp, setTailorExp] = useState('5');
   const [tailorPrice, setTailorPrice] = useState('300');
+  const [tailorSkills, setTailorSkills] = useState('Blouse Stitching, Suit & Salwar Stitching');
   const [tailorBio, setTailorBio] = useState('अनुभवी दर्जी बहन — ब्लाउज, सूट एवं लहंगे की सिलाई विशेषज्ञ।');
   const [tailorSubmitted, setTailorSubmitted] = useState(false);
   const [tailorApplicationError, setTailorApplicationError] = useState('');
@@ -102,7 +103,7 @@ export const CustomerDashboardPage: React.FC<CustomerDashboardPageProps> = ({ se
         servicesOffered: ['Blouse Stitching', 'Suit & Salwar Stitching', 'Dress & Kurti'],
         startingPrice: Number(tailorPrice) || 300,
         estCompletionDays: 3,
-        skills: [],
+        skills: tailorSkills.split(',').map(skill => skill.trim()).filter(Boolean),
         galleryImages: [],
         isVerified: false
       });
@@ -516,7 +517,18 @@ export const CustomerDashboardPage: React.FC<CustomerDashboardPageProps> = ({ se
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 mb-1">विशेषज्ञता विवरण (Skills & Bio)</label>
+                  <label className="block text-stone-700 mb-1">विशेषज्ञता / कौशल (Skills, comma separated)</label>
+                  <input
+                    type="text"
+                    value={tailorSkills}
+                    onChange={e => setTailorSkills(e.target.value)}
+                    className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 font-medium"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-stone-700 mb-1">अपने बारे में (Bio)</label>
                   <textarea
                     rows={2}
                     value={tailorBio}

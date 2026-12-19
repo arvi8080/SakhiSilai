@@ -15,6 +15,109 @@ const paginationSchema = z.object({
   approved: z.enum(['true', 'false']).optional()
 });
 
+const tailorApplicationSchema = z.object({
+  bio: z.string().trim().min(1).max(2000),
+  experienceYears: z.number().int().min(0).max(60),
+  startingPrice: z.number().finite().min(100).max(100000),
+  skills: z.array(z.string().trim().min(1).max(100)).max(30).default([])
+}).strict();
+
+sakhiRouter.post('/applications', requireAuth, requireRole('customer'), asyncHandler(async (req, res) => {
+  const input = tailorApplicationSchema.parse(req.body);
+  const auth = (req as AuthenticatedRequest).auth!;
+  const user = await User.findById(auth.userId).lean();
+  if (!user || !user.isActive || user.isBlocked) {
+    res.status(403).json({ success: false, message: 'Account unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+    return;
+  }
+  if (![user.village, user.district, user.state].every(value => typeof value === 'string' && value.trim())) {
+    res.status(400).json({
+      success: false,
+      message: 'Please add your village, district, and state to your account before applying.',
+      code: 'PROFILE_LOCATION_REQUIRED'
+    });
+    return;
+  }
+
+  const existing = await SakhiProfile.findOne({ user: user._id });
+  if (existing?.isApproved || existing?.applicationStatus === 'approved') {
+    res.status(409).json({ success: false, message: 'This account already has an approved tailor profile.', code: 'APPLICATION_ALREADY_APPROVED' });
+    return;
+  }
+  if (existing && (existing.applicationStatus === 'pending' || existing.applicationStatus == null)) {
+    res.status(409).json({ success: false, message: 'A tailor application is already pending for this account.', code: 'APPLICATION_ALREADY_PENDING' });
+    return;
+  }
+
+  const applicationFields = {
+    applicantName: user.name,
+    applicantPhone: user.phone,
+    applicantEmail: user.email,
+    village: user.village || '',
+    district: user.district || '',
+    state: user.state || '',
+    bio: input.bio,
+    experienceYears: input.experienceYears,
+    startingPrice: input.startingPrice,
+    skills: input.skills,
+    capacityPerWeek: 5,
+    isApproved: false,
+    applicationStatus: 'pending'
+  };
+
+  try {
+    const application = existing
+      ? await SakhiProfile.findOneAndUpdate(
+        { _id: existing._id, applicationStatus: 'rejected' },
+        { $set: applicationFields },
+        { new: true, runValidators: true }
+      )
+      : await SakhiProfile.create({ user: user._id, ...applicationFields });
+    if (!application) {
+      res.status(409).json({ success: false, message: 'A tailor application is already pending for this account.', code: 'APPLICATION_ALREADY_PENDING' });
+      return;
+    }
+    const createdAt = application.createdAt ? new Date(application.createdAt).toISOString() : new Date().toISOString();
+    res.status(201).json({
+      success: true,
+      data: {
+        id: String(application._id),
+        userId: String(user._id),
+        name: user.name,
+        phone: user.phone,
+        email: user.email,
+        avatar: '',
+        state: application.state,
+        district: application.district,
+        village: application.village,
+        addressApprox: application.areaLabel || '',
+        bio: application.bio,
+        experienceYears: application.experienceYears,
+        rating: application.rating,
+        reviewCount: application.ratingCount,
+        completedOrdersCount: application.completedOrders,
+        availability: 'available',
+        maxActiveOrders: application.capacityPerWeek,
+        currentActiveOrders: application.reservedCount,
+        servicesOffered: [],
+        startingPrice: application.startingPrice,
+        estCompletionDays: 3,
+        skills: application.skills,
+        galleryImages: [],
+        isVerified: false,
+        applicationStatus: application.applicationStatus,
+        joinedDate: createdAt.slice(0, 10)
+      }
+    });
+  } catch (error) {
+    if ((error as { code?: number }).code === 11000) {
+      res.status(409).json({ success: false, message: 'A tailor application is already pending for this account.', code: 'APPLICATION_ALREADY_PENDING' });
+      return;
+    }
+    throw error;
+  }
+}));
+
 sakhiRouter.get('/', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
   const { page, limit, approved } = paginationSchema.parse(req.query);
   const filter = approved ? { isApproved: approved === 'true' } : {};
@@ -59,12 +162,17 @@ sakhiRouter.patch('/me', requireAuth, requireRole('sakhi', 'tailor'), asyncHandl
 sakhiRouter.patch('/:id/approval', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
   const input = z.object({ isApproved: z.boolean() }).parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
-  const profile = await SakhiProfile.findByIdAndUpdate(req.params.id, { $set: { isApproved: input.isApproved } }, { new: true });
+  const profile = await SakhiProfile.findByIdAndUpdate(req.params.id, {
+    $set: {
+      isApproved: input.isApproved,
+      applicationStatus: input.isApproved ? 'approved' : 'rejected'
+    }
+  }, { new: true });
   if (!profile) {
     res.status(404).json({ success: false, message: 'Sakhi profile not found.', code: 'NOT_FOUND' });
     return;
   }
-  await User.findByIdAndUpdate(profile.user, { $set: { isActive: input.isApproved } });
+  await User.findByIdAndUpdate(profile.user, { $set: { role: input.isApproved ? 'sakhi' : 'customer' } });
   await writeAudit({ actor: auth.userId, action: 'sakhi.approval', entity: 'SakhiProfile', entityId: String(profile._id), ip: req.ip, meta: { isApproved: input.isApproved } });
   res.json({ success: true, data: profile });
 }));

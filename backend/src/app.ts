@@ -82,7 +82,7 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
 
   app.use((req, res, next) => {
     const match = req.path.match(/\/(?:orders|sakhis|payouts|payments|users|complaints|tailors)\/([^/?]+)(?:\/|$)/i);
-    const staticSegments = new Set(['earnings', 'me', 'generate', 'offered', 'all', 'nearby', 'designs', 'availability']);
+    const staticSegments = new Set(['earnings', 'me', 'generate', 'offered', 'all', 'nearby', 'designs', 'availability', 'applications']);
     if (match && !staticSegments.has(match[1].toLowerCase()) && !mongoose.isValidObjectId(match[1])) {
       res.status(400).json({ success: false, message: 'Invalid id.', code: 'INVALID_ID' });
       return;

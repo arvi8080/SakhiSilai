@@ -210,6 +210,37 @@ const options: swaggerJsdoc.Options = {
           }
         }
       },
+      '/api/v1/sakhis/applications': {
+        post: {
+          summary: 'Submit a tailor application',
+          description: 'Creates a pending application for the authenticated customer. Applicant name and contact details are taken from the authenticated account.',
+          tags: ['Tailor Applications'],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['bio', 'experienceYears', 'startingPrice'],
+                  properties: {
+                    bio: { type: 'string', minLength: 1, maxLength: 2000 },
+                    experienceYears: { type: 'integer', minimum: 0, maximum: 60 },
+                    startingPrice: { type: 'number', minimum: 100, maximum: 100000 },
+                    skills: { type: 'array', maxItems: 30, items: { type: 'string', minLength: 1, maxLength: 100 } }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            '201': { description: 'Application submitted with pending status' },
+            '400': { description: 'Application fields are invalid or the account has no saved location' },
+            '401': { description: 'Authentication required' },
+            '403': { description: 'Only customer accounts can apply' },
+            '409': { description: 'A pending or approved application already exists' }
+          }
+        }
+      },
       '/api/auth/forgot-password': {
         post: {
           summary: 'Request password recovery',

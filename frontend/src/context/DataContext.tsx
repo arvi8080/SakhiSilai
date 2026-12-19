@@ -645,11 +645,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const savedTailor = await registerTailorApi({
-      addressApprox: newTailor.addressApprox,
       bio: newTailor.bio,
       experienceYears: newTailor.experienceYears,
-      servicesOffered: newTailor.servicesOffered,
-      startingPrice: newTailor.startingPrice
+      startingPrice: newTailor.startingPrice,
+      skills: newTailor.skills
     });
     setTailors(prev => [savedTailor, ...prev.filter(tailor => tailor.id !== savedTailor.id)]);
   };

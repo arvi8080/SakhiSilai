@@ -68,6 +68,7 @@ export interface TailorProfile {
   skills: string[];
   galleryImages: string[];
   isVerified: boolean;
+  applicationStatus?: 'pending' | 'approved' | 'rejected';
   joinedDate: string;
 }
 
