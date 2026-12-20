@@ -7,11 +7,12 @@ import { Service } from '../models/Domain.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
 import { User } from '../models/User.js';
 import { asyncHandler, requireRole, type AuthenticatedRequest } from '../middleware/auth.js';
-import { canTransition, type OrderStatus, type OrderRole } from '../config/orderStateMachine.js';
+import { canTransition, normalizeOrderStatus, type OrderStatus, type OrderRole } from '../config/orderStateMachine.js';
 import { getCommissionPercent } from '../services/commissionService.js';
 import { writeAudit } from '../services/auditService.js';
 import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
 import { TailorDesign } from '../models/TailorDesign.js';
+import { PaymentIntent } from '../models/PaymentIntent.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 
 export const orderRouter = Router();
@@ -25,7 +26,11 @@ const orderItemSchema = z.object({
 const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  status: z.enum(['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected']).optional()
+  status: z.enum([
+    'requested', 'assigned', 'accepted', 'fabric_received', 'cutting_started',
+    'stitching', 'quality_check', 'ready', 'delivered', 'completed', 'cancelled',
+    'placed', 'rejected'
+  ]).optional()
 });
 const createOrderSchema = z.object({
   serviceId: objectId.optional(),
@@ -53,7 +58,10 @@ const quoteSchema = z.object({
   path: ['serviceId']
 });
 const transitionSchema = z.object({
-  status: z.enum(['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected']),
+  status: z.enum([
+    'requested', 'assigned', 'accepted', 'fabric_received', 'cutting_started',
+    'stitching', 'quality_check', 'ready', 'delivered', 'completed', 'cancelled'
+  ]),
   note: z.string().trim().max(1000).optional()
 }).strict();
 
@@ -63,6 +71,16 @@ function safeRole(role: string): OrderRole {
 
 async function visibleOrder(order: any, role: string) {
   const value = typeof order?.toObject === 'function' ? order.toObject() : JSON.parse(JSON.stringify(order));
+  value.status = normalizeOrderStatus(String(value.status ?? '')) ?? value.status;
+  value.paymentStatus ??= value.paymentMethod === 'upi' || value.paymentMethod === 'partial_advance'
+    ? 'online_pending'
+    : (Number(value.advancePaid ?? 0) > 0 ? 'advance_paid' : 'cash_pending');
+  if (Array.isArray(value.statusHistory)) {
+    value.statusHistory = value.statusHistory.map((entry: Record<string, unknown>) => ({
+      ...entry,
+      status: normalizeOrderStatus(String(entry.status ?? '')) ?? entry.status
+    }));
+  }
   if (role === 'customer') {
     delete value.commissionPercent;
     delete value.commissionAmount;
@@ -76,7 +94,7 @@ async function visibleOrder(order: any, role: string) {
         const user = await User.findById(profile.user).select('name phone').lean();
         if (user?.name) value.sakhiName = user.name;
         if (profile.village) value.sakhiVillage = profile.village;
-        if (['accepted', 'stitching', 'ready', 'delivered', 'completed'].includes(value.status)) {
+        if (['accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered', 'completed'].includes(value.status)) {
           if (user?.phone) value.sakhiPhone = user.phone;
           if (profile.fullAddress) value.sakhiAddress = profile.fullAddress;
         }
@@ -264,12 +282,15 @@ async function transitionOwned(req: any, res: any, target: OrderStatus, note?: s
     res.status(400).json({ success: false, message: 'Use the assignment route to assign an order.', code: 'ASSIGNMENT_REQUIRED' });
     return;
   }
-  if (!canTransition(order.status as OrderStatus, target, safeRole(auth.role))) {
+  const currentStatus = normalizeOrderStatus(String(order.status));
+  if (!currentStatus || !canTransition(currentStatus, target, safeRole(auth.role))) {
     res.status(409).json({ success: false, message: 'This status transition is not allowed.', code: 'INVALID_TRANSITION' });
     return;
   }
   const update: Record<string, unknown> = {
-    $set: target === 'rejected' ? { status: 'placed', sakhi: null } : { status: target },
+    $set: target === 'requested' && currentStatus === 'assigned'
+      ? { status: 'requested', sakhi: null }
+      : { status: target },
     $push: {
       statusHistory: {
         status: target,
@@ -394,8 +415,10 @@ orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => 
     referenceImages: input.referenceImages,
     deadline: new Date(input.deadline),
     status: 'assigned',
+    paymentMethod: 'cod',
+    paymentStatus: 'cash_pending',
     statusHistory: [
-      { status: 'placed', changedBy: auth.userId, at: now, note: 'Order placed' },
+      { status: 'requested', changedBy: auth.userId, at: now, note: 'Order placed' },
       { status: 'assigned', changedBy: auth.userId, at: now, note: 'Assigned to selected Sakhi' }
     ],
     totalAmount: pricing.totalAmount,
@@ -415,7 +438,9 @@ orderRouter.get('/', asyncHandler(async (req, res) => {
   const { page, limit, status } = paginationSchema.parse(req.query);
   const auth = (req as AuthenticatedRequest).auth!;
   const filter: Record<string, unknown> = {};
-  if (status) filter.status = status;
+  if (status) filter.status = status === 'requested' || status === 'placed' || status === 'rejected'
+    ? { $in: ['requested', 'placed', 'rejected'] }
+    : status;
   if (auth.role === 'customer') filter.customer = auth.userId;
   if (auth.role === 'sakhi' || auth.role === 'tailor') {
     const profile = await SakhiProfile.findOne({ user: auth.userId }).lean();
@@ -436,10 +461,14 @@ orderRouter.get('/', asyncHandler(async (req, res) => {
 orderRouter.get('/offered', requireRole('sakhi', 'tailor'), asyncHandler(async (req, res) => {
   const { page, limit } = paginationSchema.parse(req.query);
   const [items, total] = await Promise.all([
-    Order.find({ status: 'placed', sakhi: null }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-    Order.countDocuments({ status: 'placed', sakhi: null })
+    Order.find({ status: { $in: ['requested', 'placed', 'rejected'] }, sakhi: null }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    Order.countDocuments({ status: { $in: ['requested', 'placed', 'rejected'] }, sakhi: null })
   ]);
-  res.json({ success: true, data: items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  res.json({
+    success: true,
+    data: await Promise.all(items.map(item => visibleOrder(item, (req as AuthenticatedRequest).auth!.role))),
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) }
+  });
 }));
 
 orderRouter.get('/:id', asyncHandler(async (req, res) => {
@@ -477,7 +506,8 @@ orderRouter.patch('/:id/cancel', requireRole('customer', 'admin'), asyncHandler(
     res.status(403).json({ success: false, message: 'Forbidden.', code: 'FORBIDDEN' });
     return;
   }
-  if (!canTransition(order.status as OrderStatus, 'cancelled', safeRole(auth.role))) {
+  const currentStatus = normalizeOrderStatus(String(order.status));
+  if (!currentStatus || !canTransition(currentStatus, 'cancelled', safeRole(auth.role))) {
     res.status(409).json({ success: false, message: 'This status transition is not allowed.', code: 'INVALID_TRANSITION' });
     return;
   }
@@ -503,7 +533,8 @@ orderRouter.patch('/:id/assign', requireRole('admin'), asyncHandler(async (req, 
       if (!sakhiUser || sakhiUser.isBlocked || !sakhiUser.isActive) {
         throw Object.assign(new Error('Sakhi is unavailable'), { statusCode: 400, code: 'SAKHI_UNAVAILABLE' });
       }
-      if (!canTransition(order.status as OrderStatus, 'assigned', 'admin')) throw Object.assign(new Error('This status transition is not allowed'), { statusCode: 409, code: 'INVALID_TRANSITION' });
+      const currentStatus = normalizeOrderStatus(String(order.status));
+      if (!currentStatus || !canTransition(currentStatus, 'assigned', 'admin')) throw Object.assign(new Error('This status transition is not allowed'), { statusCode: 409, code: 'INVALID_TRANSITION' });
       order.sakhi = profile._id;
       order.status = 'assigned';
       order.statusHistory.push({ status: 'assigned', changedBy: new mongoose.Types.ObjectId(auth.userId), at: new Date(), note: input.note } as any);
@@ -524,7 +555,77 @@ orderRouter.patch('/:id/accept', requireRole('sakhi', 'tailor'), asyncHandler(as
 }));
 
 orderRouter.patch('/:id/reject', requireRole('sakhi', 'tailor'), asyncHandler(async (req, res) => {
-  await transitionOwned(req, res, 'rejected');
+  await transitionOwned(req, res, 'requested', 'Sakhi declined the request');
+}));
+
+orderRouter.patch('/:id/cash-payment', requireRole('sakhi', 'tailor'), asyncHandler(async (req, res) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  const profile = await SakhiProfile.findOne({ user: auth.userId, isApproved: true }).select('_id').lean();
+  if (!profile) {
+    res.status(403).json({ success: false, message: 'Approved Sakhi profile required.', code: 'PROFILE_NOT_FOUND' });
+    return;
+  }
+
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: req.params.id,
+      sakhi: profile._id,
+      status: { $in: ['delivered', 'completed'] },
+      paymentMethod: { $in: ['cod', null] },
+      paymentStatus: { $in: ['cash_pending', null] }
+    },
+    {
+      $set: {
+        paymentMethod: 'cod',
+        paymentStatus: 'cash_received',
+        cashReceivedAt: new Date(),
+        cashReceivedBy: auth.userId
+      }
+    },
+    { new: true, runValidators: true }
+  );
+  if (!order) {
+    res.status(409).json({
+      success: false,
+      message: 'Cash can be confirmed only once after this order is handed over.',
+      code: 'CASH_CONFIRMATION_NOT_ALLOWED'
+    });
+    return;
+  }
+  res.json({ success: true, data: await visibleOrder(order, auth.role) });
+}));
+
+orderRouter.patch('/:id/payment-method', requireRole('customer'), asyncHandler(async (req, res) => {
+  const input = z.object({ paymentMethod: z.literal('cod') }).strict().parse(req.body);
+  const auth = (req as AuthenticatedRequest).auth!;
+  const order = await Order.findOne({ _id: req.params.id, customer: auth.userId });
+  if (!order) {
+    res.status(404).json({ success: false, message: 'Order not found.', code: 'NOT_FOUND' });
+    return;
+  }
+  const activeIntent = await PaymentIntent.exists({
+    orderId: String(order._id),
+    status: { $in: ['creating', 'created', 'processing'] }
+  });
+  if (activeIntent || order.paymentStatus === 'fully_paid' || order.paymentStatus === 'cash_received') {
+    res.status(409).json({ success: false, message: 'Payment method cannot be changed while payment is being confirmed.', code: 'PAYMENT_IN_PROGRESS' });
+    return;
+  }
+  const updated = await Order.findOneAndUpdate(
+    {
+      _id: order._id,
+      customer: auth.userId,
+      paymentStatus: { $in: ['cash_pending', 'online_pending', null] },
+      paymentTransactionId: { $in: [null, ''] }
+    },
+    { $set: { paymentMethod: input.paymentMethod, paymentStatus: 'cash_pending' } },
+    { new: true, runValidators: true }
+  );
+  if (!updated) {
+    res.status(409).json({ success: false, message: 'Payment method could not be changed.', code: 'PAYMENT_METHOD_NOT_CHANGED' });
+    return;
+  }
+  res.json({ success: true, data: await visibleOrder(updated, auth.role) });
 }));
 
 orderRouter.patch('/:id/status', requireRole('customer', 'sakhi', 'tailor', 'admin'), asyncHandler(async (req, res) => {

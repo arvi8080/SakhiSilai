@@ -164,8 +164,8 @@ customRequestRouter.post('/:id/accept-quote', requireRole('customer'), (req: Req
     price: offer.price,
     advancePaid: 0,
     paymentMethod: 'cod',
-    paymentStatus: 'pending',
-    status: 'requested',
+    paymentStatus: 'cash_pending',
+    status: 'assigned',
     handoverMethod: 'customer_drop',
     hasDeliveryAvailable: false,
     measurements: 'Handover during drop',
@@ -174,7 +174,8 @@ customRequestRouter.post('/:id/accept-quote', requireRole('customer'), (req: Req
     createdAt: now,
     updatedAt: now,
     statusHistory: [
-      { status: 'requested', labelEn: 'Order Requested', labelHi: 'Ã Â¤â€˜Ã Â¤Â°Ã Â¥ÂÃ Â¤Â¡Ã Â¤Â° Ã Â¤Â­Ã Â¥â€¡Ã Â¤Å“Ã Â¤Â¾ Ã Â¤â€”Ã Â¤Â¯Ã Â¤Â¾', timestamp: now }
+      { status: 'requested', labelEn: 'Order requested', labelHi: 'ऑर्डर भेजा गया', timestamp: now },
+      { status: 'assigned', labelEn: 'Waiting for Sakhi', labelHi: 'सखी की स्वीकृति का इंतज़ार', timestamp: now }
     ]
   };
 

@@ -76,7 +76,7 @@ const options: swaggerJsdoc.Options = {
             categoryName: { type: 'string', example: 'Blouse Stitching' },
             designTitle: { type: 'string', example: 'Gold Border Embroidered Blouse' },
             price: { type: 'number', example: 450 },
-            paymentStatus: { type: 'string', example: 'pending' },
+            paymentStatus: { type: 'string', enum: ['cash_pending', 'online_pending', 'online_processing', 'advance_paid', 'fully_paid', 'cash_received'], example: 'cash_pending' },
             status: {
               type: 'string',
               enum: ['requested', 'accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'completed', 'cancelled'],
@@ -555,7 +555,7 @@ const options: swaggerJsdoc.Options = {
           parameters: [
             { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } },
-            { name: 'status', in: 'query', schema: { type: 'string', enum: ['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected'] } }
+            { name: 'status', in: 'query', schema: { type: 'string', enum: ['requested', 'assigned', 'accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered', 'completed', 'cancelled'] } }
           ],
           responses: {
             '200': {

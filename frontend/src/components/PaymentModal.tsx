@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   QrCode,
   CreditCard,
@@ -9,7 +9,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { createRazorpayOrderApi, verifyRazorpayPaymentApi } from '../services/api';
+import { createRazorpayOrderApi, selectCashPaymentApi, verifyRazorpayPaymentApi } from '../services/api';
 
 interface RazorpayCheckoutOptions {
   key: string;
@@ -52,7 +52,53 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [selectedMethod, setSelectedMethod] = useState<'cod' | 'upi' | 'partial_advance'>(initialMethod);
   const [isProcessing, setIsProcessing] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<any>(null);
+  const [paymentError, setPaymentError] = useState('');
+  const [cashPending, setCashPending] = useState(false);
   const paymentIdempotencyKey = useRef(crypto.randomUUID());
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const closeCallbackRef = useRef(onClose);
+  const processingRef = useRef(isProcessing);
+  closeCallbackRef.current = onClose;
+  processingRef.current = isProcessing;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusFrame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!processingRef.current) closeCallbackRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter(element => element.getAttribute('aria-hidden') !== 'true');
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      document.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -60,12 +106,27 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const currentPayableAmount =
     selectedMethod === 'partial_advance' ? Math.min(advanceAmount, amount) : amount;
 
+  const setProcessing = (processing: boolean) => {
+    processingRef.current = processing;
+    setIsProcessing(processing);
+  };
+
   const handleConfirmPayment = async () => {
+    if (processingRef.current) return;
+    setProcessing(true);
     if (selectedMethod === 'cod') {
-      onClose();
+      setPaymentError('');
+      try {
+        await selectCashPaymentApi(orderId);
+        setCashPending(true);
+      } catch (error) {
+        setPaymentError(error instanceof Error ? error.message : 'Cash payment could not be selected.');
+      } finally {
+        setProcessing(false);
+      }
       return;
     }
-    setIsProcessing(true);
+    setPaymentError('');
 
     try {
       if (!window.Razorpay) {
@@ -100,23 +161,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
             onPaymentSuccess?.(verified.data);
           } catch (error) {
-            alert(error instanceof Error ? error.message : 'Payment could not be confirmed.');
+            setPaymentError(error instanceof Error ? error.message : 'Payment could not be confirmed.');
           } finally {
-            setIsProcessing(false);
+            setProcessing(false);
           }
         },
-        modal: { ondismiss: () => setIsProcessing(false) }
+        modal: { ondismiss: () => setProcessing(false) }
       });
       checkout.open();
     } catch (err) {
-      setIsProcessing(false);
-      alert(err instanceof Error ? err.message : 'Payment processing failed. Please try again.');
+      setProcessing(false);
+      setPaymentError(err instanceof Error ? err.message : 'Payment processing failed. Please try again.');
     }
   };
 
   return (
     <div className="fixed inset-0 bg-black/70 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
-      <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-stone-200 overflow-hidden relative max-h-[92vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="payment-dialog-title"
+        aria-describedby="payment-dialog-description"
+        tabIndex={-1}
+        className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-stone-200 overflow-hidden relative max-h-[92vh] flex flex-col"
+      >
         {/* Modal Header */}
         <div className="bg-linear-to-r from-[#1B4D3E] via-stone-900 to-[#D9534F] text-white p-5 sm:p-6 flex items-center justify-between">
           <div>
@@ -129,12 +198,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 Secure Checkout
               </span>
             </div>
-            <h3 className="text-xl font-black text-white mt-1">SakhiSilai Payment</h3>
-            <p className="text-xs text-stone-300">Stitching by {tailorName}</p>
+            <h3 id="payment-dialog-title" className="text-xl font-black text-white mt-1">SakhiSilai Payment</h3>
+            <p id="payment-dialog-description" className="text-xs text-stone-300">Stitching by {tailorName}</p>
           </div>
 
           <button
-            onClick={onClose}
+            ref={closeButtonRef}
+            type="button"
+            onClick={() => { if (!isProcessing) onClose(); }}
+            disabled={isProcessing}
+            aria-label="Close payment dialog"
             className="w-9 h-9 bg-white/15 hover:bg-white/30 text-white rounded-full flex items-center justify-center transition"
           >
             <X className="w-5 h-5" />
@@ -145,7 +218,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1">
           {completedReceipt ? (
             /* RECEIPT VIEW */
-            <div className="space-y-6 text-center animate-fade-in py-2">
+            <div role="status" aria-live="polite" className="space-y-6 text-center animate-fade-in py-2">
               <div className="w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto shadow-inner">
                 <CheckCircle2 className="w-10 h-10" />
               </div>
@@ -184,10 +257,26 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </div>
 
               <button
+                type="button"
                 onClick={onClose}
                 className="w-full py-3.5 bg-[#1B4D3E] hover:bg-[#133A2E] text-white font-extrabold text-xs rounded-2xl shadow-lg transition"
               >
                 Done & Return to Dashboard
+              </button>
+            </div>
+          ) : cashPending ? (
+            <div role="status" aria-live="polite" className="space-y-5 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-center">
+              <Banknote className="mx-auto h-10 w-10 text-amber-700" aria-hidden="true" />
+              <h4 className="text-lg font-extrabold text-amber-950">Cash payment is pending</h4>
+              <p className="text-sm text-amber-900">
+                Cash of ₹{amount} is due directly to {tailorName} at handover. This is not recorded as received.
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-11 w-full rounded-xl bg-[#1B4D3E] px-4 py-3 text-sm font-bold text-white"
+              >
+                Done
               </button>
             </div>
           ) : (
@@ -220,6 +309,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedMethod('upi')}
+                    aria-pressed={selectedMethod === 'upi'}
                     className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 ${
                       selectedMethod === 'upi'
                         ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-600/20 font-bold text-emerald-900'
@@ -233,6 +323,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedMethod('partial_advance')}
+                    aria-pressed={selectedMethod === 'partial_advance'}
                     className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 ${
                       selectedMethod === 'partial_advance'
                         ? 'bg-amber-50 border-amber-600 ring-2 ring-amber-600/20 font-bold text-amber-900'
@@ -246,6 +337,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedMethod('cod')}
+                    aria-pressed={selectedMethod === 'cod'}
                     className={`p-3 rounded-2xl border text-center transition flex flex-col items-center gap-1.5 ${
                       selectedMethod === 'cod'
                         ? 'bg-stone-800 text-white border-stone-900 font-bold'
@@ -266,7 +358,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     <span>Pay Cash Directly on Fabric Handover / Delivery</span>
                   </h4>
                   <p className="leading-relaxed text-stone-600">
-                    No online payment needed now. Pay ₹{amount} cash directly to {tailorName} when you drop your fabric or inspect your finished dress.
+                    Cash of ₹{amount} is due directly to {tailorName} at fabric handover. Selecting cash does not confirm that payment was received.
                   </p>
                 </div>
               ) : (
@@ -277,6 +369,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   </p>
                 </div>
               )}
+
+              {paymentError && <p role="alert" aria-live="assertive" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{paymentError}</p>}
 
               {/* ACTION BUTTON */}
               <button
@@ -289,7 +383,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <span className="animate-pulse">Processing Payment Verification...</span>
                 ) : (
                   <>
-                    <span>{selectedMethod === 'cod' ? 'Continue with cash on completion' : `Continue to secure checkout · ₹${currentPayableAmount}`}</span>
+                    <span>{selectedMethod === 'cod' ? 'Confirm cash due at handover' : `Continue to secure checkout · ₹${currentPayableAmount}`}</span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}

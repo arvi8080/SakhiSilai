@@ -441,16 +441,16 @@ export async function fetchOrderQuoteApi(input: {
 }
 
 export async function updateTailorAvailabilityApi(tailorId: string, availability: string) {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/tailors/availability`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tailorId, availability })
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
+  const res = await authenticatedFetch(`${API_BASE_URL}/tailors/availability`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tailorId, availability })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Availability could not be updated');
   }
+  return result.data;
 }
 
 export async function updateTailorProfileApi(tailorId: string, updates: Record<string, unknown>) {
@@ -554,21 +554,18 @@ export async function deleteTailorDesignApi(tailorId: string, designId: string) 
 
 // Orders API
 export async function fetchOrdersApi(customerId?: string, tailorId?: string) {
-  try {
-    let url = `${API_BASE_URL}/orders`;
-    const params = new URLSearchParams();
-    if (customerId) params.append('customerId', customerId);
-    if (tailorId) params.append('tailorId', tailorId);
-    if (params.toString()) url += `?${params.toString()}`;
+  let url = `${API_BASE_URL}/orders`;
+  const params = new URLSearchParams();
+  if (customerId) params.append('customerId', customerId);
+  if (tailorId) params.append('tailorId', tailorId);
+  if (params.toString()) url += `?${params.toString()}`;
 
-    const res = await authenticatedFetch(url);
-    if (!res.ok) throw new Error('Failed to fetch orders');
-    const data = await res.json();
-    return data.data;
-  } catch (err) {
-    console.warn('Backend API orders fetch fallback:', err);
-    return null;
+  const res = await authenticatedFetch(url);
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Orders could not be loaded');
   }
+  return result.data;
 }
 
 export async function createApiOrder(orderData: OrderPlacementInput, idempotencyKey: string) {
@@ -588,23 +585,46 @@ export async function createApiOrder(orderData: OrderPlacementInput, idempotency
     status: string;
     totalAmount: number;
     advancePaid: number;
+    paymentStatus?: string;
+    statusHistory?: Array<{ status: string; at: string }>;
     createdAt: string;
     updatedAt: string;
   };
 }
 
-export async function updateApiOrderStatus(orderId: string, status: string, labelEn?: string, labelHi?: string) {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/orders/${orderId}/status`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status, labelEn, labelHi })
-    });
-    if (!res.ok) throw new Error('Failed to update API order status');
-    return await res.json();
-  } catch (err) {
-    console.warn('Backend API order status fallback to local state:', err);
-    return null;
+export async function updateApiOrderStatus(orderId: string, status: string, note?: string) {
+  const res = await authenticatedFetch(`${API_BASE_URL}/orders/${orderId}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status, note })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Order status could not be updated');
+  }
+  return result;
+}
+
+export async function confirmCashPaymentApi(orderId: string): Promise<{ paymentStatus: 'cash_received' }> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/orders/${encodeURIComponent(orderId)}/cash-payment`, {
+    method: 'PATCH'
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || result.data?.paymentStatus !== 'cash_received') {
+    throw new Error(result.message || 'Cash receipt could not be confirmed');
+  }
+  return { paymentStatus: 'cash_received' };
+}
+
+export async function selectCashPaymentApi(orderId: string): Promise<void> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/orders/${encodeURIComponent(orderId)}/payment-method`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paymentMethod: 'cod' })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || result.data?.paymentStatus !== 'cash_pending') {
+    throw new Error(result.message || 'Cash payment could not be selected');
   }
 }
 
@@ -624,29 +644,29 @@ export async function fetchCustomRequestsApi(village?: string) {
 }
 
 export async function createApiCustomRequest(reqData: any) {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/custom-requests`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(reqData)
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
+  const res = await authenticatedFetch(`${API_BASE_URL}/custom-requests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(reqData)
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Custom design request could not be saved');
   }
+  return result.data;
 }
 
 export async function submitApiQuoteOffer(requestId: string, offerData: any) {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/custom-requests/${requestId}/quotes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(offerData)
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
+  const res = await authenticatedFetch(`${API_BASE_URL}/custom-requests/${requestId}/quotes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(offerData)
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Quote could not be sent');
   }
+  return result.data;
 }
 
 export async function acceptApiQuoteOffer(requestId: string, offerId: string) {
@@ -989,16 +1009,16 @@ export async function fetchLocationsApi() {
 }
 
 export async function addVillageApi(stateId: string, districtId: string, villageName: string) {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/locations/villages`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stateId, districtId, villageName })
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
+  const res = await authenticatedFetch(`${API_BASE_URL}/locations/villages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stateId, districtId, villageName })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Village could not be added');
   }
+  return result.data;
 }
 
 // Categories API
@@ -1028,27 +1048,69 @@ export async function fetchCategoriesApi() {
   }
 }
 
-export async function createCategoryApi(categoryData: any) {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/categories`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(categoryData)
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
-  }
+function categoryApiPayload(category: Pick<ServiceCategory, 'nameEn' | 'nameHi' | 'descriptionEn' | 'descriptionHi' | 'startingPrice' | 'estDays'>) {
+  return {
+    name: { en: category.nameEn, hi: category.nameHi, mr: category.nameHi },
+    category: category.nameEn,
+    description: { en: category.descriptionEn, hi: category.descriptionHi, mr: category.descriptionHi },
+    priceMin: category.startingPrice,
+    priceMax: category.startingPrice,
+    estimatedDays: category.estDays,
+    isActive: true
+  };
 }
 
-export async function deleteCategoryApi(categoryId: string) {
-  try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/categories/${categoryId}`, {
-      method: 'DELETE'
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
+function mapCategoryApiResponse(item: Record<string, unknown>): ServiceCategory {
+  const name = item.name as Record<string, unknown> | undefined;
+  const description = item.description as Record<string, unknown> | undefined;
+  const category = {
+    id: String(item._id ?? item.id ?? ''),
+    nameEn: String(name?.en ?? ''),
+    nameHi: String(name?.hi ?? ''),
+    iconName: 'Scissors',
+    descriptionEn: String(description?.en ?? ''),
+    descriptionHi: String(description?.hi ?? ''),
+    startingPrice: Number(item.basePrice ?? item.priceMin ?? 0),
+    estDays: Number(item.estimatedDays ?? 0),
+    popular: false
+  };
+  if (!category.id || !category.nameEn) throw new Error('Category response is invalid');
+  return category;
+}
+
+export async function createCategoryApi(category: Omit<ServiceCategory, 'id'>): Promise<ServiceCategory> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/categories`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(categoryApiPayload(category))
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Category could not be saved');
+  }
+  return mapCategoryApiResponse(result.data);
+}
+
+export async function updateCategoryApi(categoryId: string, category: ServiceCategory): Promise<ServiceCategory> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/categories/${encodeURIComponent(categoryId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(categoryApiPayload(category))
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Category could not be updated');
+  }
+  return mapCategoryApiResponse(result.data);
+}
+
+export async function deleteCategoryApi(categoryId: string): Promise<void> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/categories/${encodeURIComponent(categoryId)}`, {
+    method: 'DELETE'
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success) {
+    throw new Error(result.message || 'Category could not be deleted');
   }
 }
 

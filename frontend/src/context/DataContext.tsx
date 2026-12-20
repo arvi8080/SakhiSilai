@@ -17,6 +17,7 @@ import type {
   QuoteOffer,
   Complaint
 } from '../types';
+import { ORDER_STATUS_LABELS } from '../types';
 import {
   INITIAL_LOCATIONS,
   INITIAL_CATEGORIES
@@ -47,29 +48,31 @@ import {
   fetchCategoriesApi,
   fetchNotificationsApi,
   createCategoryApi,
+  updateCategoryApi,
   deleteCategoryApi,
   addVillageApi,
   fetchComplaintsApi,
   blockUserApi,
   resolveComplaintApi,
+  confirmCashPaymentApi,
   hasAccessToken
 } from '../services/api';
 
 function mapServerOrderStatus(status: string): OrderStatus {
   const statuses: Record<string, OrderStatus> = {
     placed: 'requested',
-    assigned: 'requested',
     requested: 'requested',
+    assigned: 'assigned',
     accepted: 'accepted',
     fabric_received: 'fabric_received',
     cutting_started: 'cutting_started',
     stitching: 'stitching',
     quality_check: 'quality_check',
     ready: 'ready',
-    delivered: 'ready',
+    delivered: 'delivered',
     completed: 'completed',
     cancelled: 'cancelled',
-    rejected: 'cancelled'
+    rejected: 'requested'
   };
   const mapped = statuses[status];
   if (!mapped) throw new Error(`Unsupported order status: ${status}`);
@@ -101,8 +104,8 @@ function mapServerOrder(input: unknown): Order {
     const mappedStatus = mapServerOrderStatus(String(history.status ?? ''));
     return [{
       status: mappedStatus,
-      labelEn: mappedStatus,
-      labelHi: mappedStatus,
+      labelEn: ORDER_STATUS_LABELS[mappedStatus].en,
+      labelHi: ORDER_STATUS_LABELS[mappedStatus].hi,
       timestamp: String(history.at ?? '')
     }];
   }) : [];
@@ -125,9 +128,25 @@ function mapServerOrder(input: unknown): Order {
     categoryName: String(serviceName ?? item?.title ?? ''),
     designTitle: String(item?.title ?? 'Stitching'),
     price: Number(raw.totalAmount ?? 0),
+    ...(typeof raw.sakhiAmount === 'number' && Number.isFinite(raw.sakhiAmount)
+      ? { sakhiAmount: raw.sakhiAmount }
+      : {}),
     advancePaid: Number(raw.advancePaid ?? 0),
-    paymentMethod: 'cod',
-    paymentStatus: 'pending',
+    paymentMethod: raw.paymentMethod === 'upi' || raw.paymentMethod === 'partial_advance'
+      ? raw.paymentMethod
+      : 'cod',
+    paymentStatus: raw.paymentStatus === 'cash_pending'
+      || raw.paymentStatus === 'online_pending'
+      || raw.paymentStatus === 'online_processing'
+      || raw.paymentStatus === 'advance_paid'
+      || raw.paymentStatus === 'fully_paid'
+      || raw.paymentStatus === 'cash_received'
+      ? raw.paymentStatus
+      : Number(raw.advancePaid ?? 0) > 0
+        ? 'advance_paid'
+        : raw.paymentMethod === 'upi' || raw.paymentMethod === 'partial_advance'
+          ? 'online_pending'
+          : 'cash_pending',
     status,
     handoverMethod: 'customer_drop',
     hasDeliveryAvailable: false,
@@ -173,8 +192,9 @@ interface DataContextType {
   // Actions
   createOrder: (orderData: Omit<Partial<Order>, 'measurements'> & OrderPlacementInput, idempotencyKey?: string) => Promise<Order>;
   updateOrderPayment: (orderId: string, paymentStatus: Order['paymentStatus'], advancePaid: number) => void;
-  updateOrderStatus: (orderId: string, newStatus: OrderStatus, note?: string) => void;
-  updateTailorAvailability: (tailorId: string, status: TailorAvailability) => void;
+  updateOrderStatus: (orderId: string, newStatus: OrderStatus, note?: string) => Promise<void>;
+  confirmCashPayment: (orderId: string) => Promise<void>;
+  updateTailorAvailability: (tailorId: string, status: TailorAvailability) => Promise<void>;
   updateTailorCapacity: (tailorId: string, maxOrders: number) => void;
   updateTailorProfile: (tailorId: string, updates: Partial<TailorProfile>) => void;
   addTailorGalleryImage: (tailorId: string, image: string) => Promise<void>;
@@ -185,16 +205,16 @@ interface DataContextType {
   updateDesignService: (tailorId: string, designId: string, serviceId: string | null) => Promise<void>;
   deleteDesign: (id: string) => void;
 
-  addCategory: (category: Omit<ServiceCategory, 'id'>) => void;
-  updateCategory: (id: string, updates: Partial<ServiceCategory>) => void;
-  deleteCategory: (id: string) => void;
+  addCategory: (category: Omit<ServiceCategory, 'id'>) => Promise<void>;
+  updateCategory: (id: string, updates: Partial<ServiceCategory>) => Promise<void>;
+  deleteCategory: (id: string) => Promise<void>;
 
-  addVillageToDistrict: (stateId: string, districtId: string, villageName: string) => void;
+  addVillageToDistrict: (stateId: string, districtId: string, villageName: string) => Promise<void>;
   addDistrictToState: (stateId: string, districtName: string) => void;
   addState: (stateName: string) => void;
 
-  submitCustomRequest: (req: Omit<CustomDesignRequest, 'id' | 'createdAt' | 'status' | 'offers'>) => CustomDesignRequest;
-  submitQuoteOffer: (requestId: string, offer: Omit<QuoteOffer, 'id' | 'createdAt'>) => void;
+  submitCustomRequest: (req: Omit<CustomDesignRequest, 'id' | 'createdAt' | 'status' | 'offers'>) => Promise<CustomDesignRequest>;
+  submitQuoteOffer: (requestId: string, offer: Omit<QuoteOffer, 'id' | 'createdAt'>) => Promise<void>;
   acceptQuoteOffer: (requestId: string, offerId: string) => Promise<Order | undefined>;
 
   verifyTailor: (tailorId: string, isVerified: boolean) => Promise<void>;
@@ -237,12 +257,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [notifications, setNotifications] = useState<SystemNotification[]>([]);
 
-  const [measurements, setMeasurements] = useState<MeasurementProfile[]>(() => {
-    const s = localStorage.getItem('sakhisilai_measurements');
-    return s
-      ? JSON.parse(s)
-      : [];
-  });
+  const [measurements, setMeasurements] = useState<MeasurementProfile[]>([]);
 
   const [customers, setCustomers] = useState<User[]>([]);
 
@@ -256,15 +271,34 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Persistence helpers
   useEffect(() => localStorage.setItem('sakhisilai_locations', JSON.stringify(locations)), [locations]);
   useEffect(() => localStorage.setItem('sakhisilai_categories', JSON.stringify(categories)), [categories]);
-  useEffect(() => localStorage.setItem('sakhisilai_tailors', JSON.stringify(tailors)), [tailors]);
-  useEffect(() => localStorage.setItem('sakhisilai_customers', JSON.stringify(customers)), [customers]);
-  useEffect(() => localStorage.setItem('sakhisilai_complaints', JSON.stringify(complaints)), [complaints]);
-  useEffect(() => localStorage.setItem('sakhisilai_designs', JSON.stringify(designs)), [designs]);
-  useEffect(() => localStorage.setItem('sakhisilai_orders', JSON.stringify(orders)), [orders]);
-  useEffect(() => localStorage.setItem('sakhisilai_custom_requests', JSON.stringify(customRequests)), [customRequests]);
-  useEffect(() => localStorage.setItem('sakhisilai_reviews', JSON.stringify(reviews)), [reviews]);
-  useEffect(() => localStorage.setItem('sakhisilai_notifications', JSON.stringify(notifications)), [notifications]);
-  useEffect(() => localStorage.setItem('sakhisilai_measurements', JSON.stringify(measurements)), [measurements]);
+  const previousAccount = React.useRef({ id: currentUser.id, isLoggedIn });
+  useEffect(() => {
+    const accountChanged = previousAccount.current.id !== currentUser.id
+      || previousAccount.current.isLoggedIn !== isLoggedIn;
+    if (accountChanged) {
+      [
+        'sakhisilai_tailors',
+        'sakhisilai_customers',
+        'sakhisilai_complaints',
+        'sakhisilai_designs',
+        'sakhisilai_orders',
+        'sakhisilai_custom_requests',
+        'sakhisilai_reviews',
+        'sakhisilai_notifications',
+        'sakhisilai_measurements'
+      ].forEach(key => localStorage.removeItem(key));
+      setTailors([]);
+      setDesigns([]);
+      setOrders([]);
+      setCustomRequests([]);
+      setReviews([]);
+      setNotifications([]);
+      setMeasurements([]);
+      setCustomers([]);
+      setComplaints([]);
+      previousAccount.current = { id: currentUser.id, isLoggedIn };
+    }
+  }, [currentUser.id, isLoggedIn]);
 
   // Fetch from the MongoDB-backed Express API
   useEffect(() => {
@@ -398,8 +432,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       price: orderData.price ?? 0,
       advancePaid: orderData.advancePaid || 0,
       paymentMethod: orderData.paymentMethod || 'cod',
-      paymentStatus: orderData.paymentStatus || 'pending',
-      status: 'requested',
+      paymentStatus: orderData.paymentStatus || 'cash_pending',
+      status: 'assigned',
       handoverMethod: orderData.handoverMethod || 'customer_drop',
       hasDeliveryAvailable: orderData.hasDeliveryAvailable ?? false,
       measurements: orderData.measurements || '',
@@ -435,9 +469,30 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       tailorId: savedRecord.sakhi,
       price: savedRecord.totalAmount,
       advancePaid: savedRecord.advancePaid,
-      status: savedRecord.status === 'assigned' ? 'requested' : newOrder.status,
+      status: mapServerOrderStatus(savedRecord.status),
+      paymentStatus: savedRecord.paymentStatus === 'cash_pending'
+        || savedRecord.paymentStatus === 'online_pending'
+        || savedRecord.paymentStatus === 'online_processing'
+        || savedRecord.paymentStatus === 'advance_paid'
+        || savedRecord.paymentStatus === 'fully_paid'
+        || savedRecord.paymentStatus === 'cash_received'
+        ? savedRecord.paymentStatus
+        : 'cash_pending',
       createdAt: savedRecord.createdAt,
-      updatedAt: savedRecord.updatedAt
+      updatedAt: savedRecord.updatedAt,
+      ...(Array.isArray(savedRecord.statusHistory)
+        ? {
+          statusHistory: savedRecord.statusHistory.map(entry => {
+            const status = mapServerOrderStatus(entry.status);
+            return {
+              status,
+              labelEn: ORDER_STATUS_LABELS[status].en,
+              labelHi: ORDER_STATUS_LABELS[status].hi,
+              timestamp: entry.at
+            };
+          })
+        }
+        : {})
     };
     setOrders(prev => [savedOrder, ...prev.filter(order => order.id !== savedOrder.id)]);
 
@@ -460,105 +515,59 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return savedOrder;
   };
 
-  const updateOrderStatus = (orderId: string, newStatus: OrderStatus, note?: string) => {
-    const now = new Date().toISOString();
-
-    const statusLabels: Record<OrderStatus, { en: string; hi: string }> = {
-      requested: { en: 'Order Requested', hi: 'ऑर्डर भेजा गया' },
-      accepted: { en: 'Tailor Accepted', hi: 'दर्जी ने स्वीकार किया' },
-      fabric_received: { en: 'Fabric Received', hi: 'कपड़ा प्राप्त हुआ' },
-      cutting_started: { en: 'Cutting Started', hi: 'कटाई शुरू हुई' },
-      stitching: { en: 'Stitching in Progress', hi: 'सिलाई जारी है' },
-      quality_check: { en: 'Quality Check Passed', hi: 'गुणवत्ता जाँच पास' },
-      ready: { en: 'Ready', hi: 'तैयार' },
-      completed: { en: 'Order Completed', hi: 'ऑर्डर पूरा हुआ' },
-      cancelled: { en: 'Order Cancelled', hi: 'ऑर्डर रद्द किया गया' }
-    };
-
-    setOrders(prev =>
-      prev.map(ord => {
-        if (ord.id !== orderId) return ord;
-
-        const newEntry = {
-          status: newStatus,
-          labelEn: statusLabels[newStatus].en,
-          labelHi: statusLabels[newStatus].hi,
-          timestamp: now,
-          note
-        };
-
-        const updatedOrder: Order = {
-          ...ord,
-          status: newStatus,
-          updatedAt: now,
-          statusHistory: [...ord.statusHistory, newEntry]
-        };
-
-        if (newStatus === 'completed') {
-          updatedOrder.paymentStatus = 'fully_paid';
-        }
-
-        // Notify customer
-        sendNotification({
-          targetRole: 'customer',
-          recipientId: ord.customerId,
-          titleEn: `Order Status Updated: ${ord.orderNumber}`,
-          titleHi: `ऑर्डर स्थिति अपडेट: ${ord.orderNumber}`,
-          messageEn: `Your order is now: ${statusLabels[newStatus].en}.`,
-          messageHi: `आपके ऑर्डर की नई स्थिति: ${statusLabels[newStatus].hi}`,
-          type: 'order'
-        });
-
-        return updatedOrder;
-      })
-    );
-
-    // Sync status update with the MongoDB-backed Express API
-    updateApiOrderStatus(orderId, newStatus, statusLabels[newStatus].en, statusLabels[newStatus].hi);
-
-    if (newStatus === 'completed' || newStatus === 'cancelled') {
-      const targetOrd = orders.find(o => o.id === orderId);
-      if (targetOrd) {
-        setTailors(prev =>
-          prev.map(t =>
-            t.id === targetOrd.tailorId
-              ? {
-                  ...t,
-                  currentActiveOrders: Math.max(0, t.currentActiveOrders - 1),
-                  completedOrdersCount: newStatus === 'completed' ? t.completedOrdersCount + 1 : t.completedOrdersCount
-                }
-              : t
-          )
-        );
-      }
+  const updateOrderStatus = async (orderId: string, newStatus: OrderStatus, note?: string): Promise<void> => {
+    const result = await updateApiOrderStatus(orderId, newStatus, note);
+    if (!result?.success || !result.data) {
+      throw new Error(result?.message || 'Order status could not be updated. Please try again.');
     }
+
+    const savedStatus = mapServerOrderStatus(String(result.data.status ?? ''));
+    const history = Array.isArray(result.data.statusHistory)
+      ? result.data.statusHistory.flatMap((entry: Record<string, unknown>) => {
+          const status = mapServerOrderStatus(String(entry.status ?? ''));
+          return [{
+            status,
+            labelEn: ORDER_STATUS_LABELS[status].en,
+            labelHi: ORDER_STATUS_LABELS[status].hi,
+            timestamp: String(entry.at ?? entry.timestamp ?? ''),
+            ...(typeof entry.note === 'string' ? { note: entry.note } : {})
+          }];
+        })
+      : undefined;
+    setOrders(previous => previous.map(order => order.id === orderId
+      ? {
+          ...order,
+          status: savedStatus,
+          updatedAt: String(result.data.updatedAt ?? new Date().toISOString()),
+          ...(history ? { statusHistory: history } : {})
+        }
+      : order));
   };
 
   const updateOrderPayment = (orderId: string, paymentStatus: Order['paymentStatus'], advancePaid: number) => {
     setOrders(prev => prev.map(order => order.id === orderId ? { ...order, paymentStatus, advancePaid } : order));
   };
 
-  const updateTailorAvailability = (tailorId: string, availability: TailorAvailability) => {
-    setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, availability } : t)));
-    updateTailorAvailabilityApi(tailorId, availability).catch(() => undefined);
+  const confirmCashPayment = async (orderId: string): Promise<void> => {
+    const updated = await confirmCashPaymentApi(orderId);
+    setOrders(previous => previous.map(order => order.id === orderId
+      ? { ...order, paymentStatus: updated.paymentStatus, paymentMethod: 'cod' }
+      : order));
+  };
+
+  const updateTailorAvailability = async (tailorId: string, availability: TailorAvailability): Promise<void> => {
+    const updated = await updateTailorAvailabilityApi(tailorId, availability);
+    setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, ...updated } : t)));
   };
 
   const updateTailorCapacity = async (tailorId: string, maxActiveOrders: number) => {
-    try {
-      const updated = await updateTailorCapacityApi(tailorId, maxActiveOrders);
-      setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, ...updated } : t)));
-    } catch {
-      setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, maxActiveOrders } : t)));
-    }
+    const updated = await updateTailorCapacityApi(tailorId, maxActiveOrders);
+    setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, ...updated } : t)));
   };
 
   const updateTailorProfile = async (tailorId: string, updates: Partial<TailorProfile>) => {
-    try {
-      const updated = await updateTailorProfileApi(tailorId, updates);
-      setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, ...updated } : t)));
-    } catch {
-      setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, ...updates } : t)));
-    }
+    const updated = await updateTailorProfileApi(tailorId, updates);
+    setTailors(prev => prev.map(t => (t.id === tailorId ? { ...t, ...updated } : t)));
   };
 
   const addTailorGalleryImage = async (tailorId: string, image: string) => {
@@ -597,34 +606,30 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const deleteDesign = async (id: string) => {
     const target = designs.find(d => d.id === id);
     if (target) {
-      try {
-        await deleteTailorDesignApi(target.tailorId, id);
-      } catch {
-        // fallback to local state even if API fails
-      }
+      await deleteTailorDesignApi(target.tailorId, id);
     }
     setDesigns(prev => prev.filter(d => d.id !== id));
   };
 
-  const addCategory = (cat: Omit<ServiceCategory, 'id'>) => {
-    const newCat: ServiceCategory = {
-      ...cat,
-      id: 'cat_' + Date.now()
-    };
-    setCategories(prev => [...prev, newCat]);
-    createCategoryApi(newCat);
+  const addCategory = async (cat: Omit<ServiceCategory, 'id'>): Promise<void> => {
+    const saved = await createCategoryApi(cat);
+    setCategories(prev => [...prev.filter(category => category.id !== saved.id), saved]);
   };
 
-  const updateCategory = (id: string, updates: Partial<ServiceCategory>) => {
-    setCategories(prev => prev.map(c => (c.id === id ? { ...c, ...updates } : c)));
+  const updateCategory = async (id: string, updates: Partial<ServiceCategory>): Promise<void> => {
+    const current = categories.find(category => category.id === id);
+    if (!current) throw new Error('Category is no longer available.');
+    const saved = await updateCategoryApi(id, { ...current, ...updates });
+    setCategories(prev => prev.map(category => category.id === id ? saved : category));
   };
 
-  const deleteCategory = (id: string) => {
+  const deleteCategory = async (id: string): Promise<void> => {
+    await deleteCategoryApi(id);
     setCategories(prev => prev.filter(c => c.id !== id));
-    deleteCategoryApi(id);
   };
 
-  const addVillageToDistrict = (stateId: string, districtId: string, villageName: string) => {
+  const addVillageToDistrict = async (stateId: string, districtId: string, villageName: string): Promise<void> => {
+    await addVillageApi(stateId, districtId, villageName);
     setLocations(prev =>
       prev.map(st => {
         if (st.id !== stateId && st.name !== stateId) return st;
@@ -638,7 +643,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       })
     );
-    addVillageApi(stateId, districtId, villageName);
   };
 
   const addDistrictToState = (stateId: string, districtName: string) => {
@@ -666,58 +670,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ]);
   };
 
-  const submitCustomRequest = (req: Omit<CustomDesignRequest, 'id' | 'createdAt' | 'status' | 'offers'>) => {
-    const newReq: CustomDesignRequest = {
-      ...req,
-      id: 'req_' + Date.now(),
-      createdAt: new Date().toISOString(),
-      status: 'open',
-      offers: []
-    };
+  const submitCustomRequest = async (req: Omit<CustomDesignRequest, 'id' | 'createdAt' | 'status' | 'offers'>): Promise<CustomDesignRequest> => {
+    const newReq = await createApiCustomRequest(req) as CustomDesignRequest;
     setCustomRequests(prev => [newReq, ...prev]);
-
-    // Send to backend API
-    createApiCustomRequest(newReq);
-
-    // Notify nearby tailors
-    sendNotification({
-      targetRole: 'tailor',
-      titleEn: 'New Custom Design Request!',
-      titleHi: 'नया विशेष डिज़ाइन अनुरोध!',
-      messageEn: `${newReq.customerName} uploaded a design photo for bidding in ${newReq.customerVillage}.`,
-      messageHi: `${newReq.customerVillage} में ${newReq.customerName} ने डिज़ाइन फोटो अपलोड किया है।`,
-      type: 'quote'
-    });
-
     return newReq;
   };
 
-  const submitQuoteOffer = (requestId: string, offer: Omit<QuoteOffer, 'id' | 'createdAt'>) => {
-    const newOffer: QuoteOffer = {
-      ...offer,
-      id: 'off_' + Date.now(),
-      createdAt: new Date().toISOString()
-    };
-
+  const submitQuoteOffer = async (requestId: string, offer: Omit<QuoteOffer, 'id' | 'createdAt'>): Promise<void> => {
+    const newOffer = await submitApiQuoteOffer(requestId, offer) as QuoteOffer;
     setCustomRequests(prev =>
       prev.map(r => (r.id === requestId ? { ...r, offers: [...r.offers, newOffer] } : r))
     );
-
-    // Send to backend API
-    submitApiQuoteOffer(requestId, newOffer);
-
-    const targetReq = customRequests.find(r => r.id === requestId);
-    if (targetReq) {
-      sendNotification({
-        targetRole: 'customer',
-        recipientId: targetReq.customerId,
-        titleEn: `New Price Quote from ${offer.tailorName}`,
-        titleHi: `${offer.tailorName} की ओर से नया सिलाई प्रस्ताव`,
-        messageEn: `Tailor quoted ₹${offer.price} for your custom design.`,
-        messageHi: `दर्जी ने आपके डिज़ाइन के लिए ₹${offer.price} की दर बताई है।`,
-        type: 'quote'
-      });
-    }
   };
 
   const acceptQuoteOffer = async (requestId: string, offerId: string): Promise<Order | undefined> => {
@@ -826,21 +789,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!targetUser) return;
 
     const nextState = !targetUser.isBlocked;
-    try {
-      const updated = await blockUserApi(userId, nextState);
-      setCustomers(prev => prev.map(c => (c.id === userId ? { ...c, isBlocked: Boolean(updated?.isBlocked ?? nextState) } : c)));
-    } catch {
-      setCustomers(prev => prev.map(c => (c.id === userId ? { ...c, isBlocked: nextState } : c)));
-    }
+    const updated = await blockUserApi(userId, nextState);
+    setCustomers(prev => prev.map(c => (c.id === userId ? { ...c, isBlocked: Boolean(updated?.isBlocked) } : c)));
   };
 
   const resolveComplaint = async (complaintId: string, status: 'investigating' | 'resolved', note?: string) => {
-    try {
-      const updated = await resolveComplaintApi(complaintId, status, note);
-      setComplaints(prev => prev.map(cmp => (cmp.id === complaintId ? { ...cmp, status: updated?.status || status, resolutionNote: updated?.resolutionNote || note } : cmp)));
-    } catch {
-      setComplaints(prev => prev.map(cmp => (cmp.id === complaintId ? { ...cmp, status, resolutionNote: note } : cmp)));
-    }
+    const updated = await resolveComplaintApi(complaintId, status, note);
+    setComplaints(prev => prev.map(cmp => (cmp.id === complaintId ? { ...cmp, status: updated.status, resolutionNote: updated.resolutionNote } : cmp)));
   };
 
   return (
@@ -866,6 +821,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         createOrder,
         updateOrderPayment,
         updateOrderStatus,
+        confirmCashPayment,
         updateTailorAvailability,
         updateTailorCapacity,
         updateTailorProfile,

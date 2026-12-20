@@ -204,6 +204,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(customerGet.body.data).not.toHaveProperty('sakhiPhone');
     expect(customerGet.body.data).not.toHaveProperty('sakhiAddress');
     const sakhiGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(sakhiToken));
+    expect(sakhiGet.body.data.sakhiAmount).toBe((await Order.findById(created._id))!.sakhiAmount);
     for (const field of ['commissionAmount', 'commissionPercent', 'advancePaid']) expect(sakhiGet.text).not.toContain(field);
     const adminGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(adminToken));
     expect(adminGet.status).toBe(200);
@@ -486,19 +487,24 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
   });
 
   test('14 concurrency and status matrix', async () => {
-    const statuses = ['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected'];
+    const statuses = [
+      'requested', 'assigned', 'accepted', 'fabric_received', 'cutting_started',
+      'stitching', 'quality_check', 'ready', 'delivered', 'completed', 'cancelled'
+    ];
     const roles = ['customer', 'sakhi', 'admin'] as const;
     const tokens = { customer: customerAToken, sakhi: sakhiToken, admin: adminToken };
     const allowed: Record<string, Partial<Record<string, string[]>>> = {
-      placed: { assigned: ['admin'], cancelled: ['customer', 'admin'] },
-      assigned: { accepted: ['sakhi'], rejected: ['sakhi'], cancelled: ['customer', 'admin'] },
-      accepted: { stitching: ['sakhi', 'admin'] },
-      stitching: { ready: ['sakhi', 'admin'] },
+      requested: { assigned: ['admin'], cancelled: ['customer', 'admin'] },
+      assigned: { accepted: ['sakhi'], requested: ['sakhi'], cancelled: ['customer', 'admin'] },
+      accepted: { fabric_received: ['sakhi', 'admin'] },
+      fabric_received: { cutting_started: ['sakhi', 'admin'] },
+      cutting_started: { stitching: ['sakhi', 'admin'] },
+      stitching: { quality_check: ['sakhi', 'admin'] },
+      quality_check: { ready: ['sakhi', 'admin'] },
       ready: { delivered: ['sakhi', 'admin'] },
       delivered: { completed: ['customer', 'admin'] },
       completed: {},
-      cancelled: {},
-      rejected: { placed: ['admin'] }
+      cancelled: {}
     };
 
     for (const from of statuses) {
@@ -510,9 +516,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
             .patch(`/api/v1/orders/${created._id}/status`)
             .set(auth(tokens[role]))
             .send({ status: target });
-          const expected = target === 'assigned'
-            ? 400
-            : allowed[from]?.[target]?.includes(role) ? 200 : 409;
+          const expected = allowed[from]?.[target]?.includes(role) ? 200 : 409;
           expect(response.status).toBe(expected);
         }
       }

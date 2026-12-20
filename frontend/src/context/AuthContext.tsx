@@ -51,8 +51,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User>(() => {
-    const saved = localStorage.getItem('sakhisilai_auth_user');
-    return saved ? normalizeApiUser(JSON.parse(saved) as User) : NEW_CUSTOMER;
+    localStorage.removeItem('sakhisilai_auth_user');
+    return NEW_CUSTOMER;
   });
 
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(
@@ -67,7 +67,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [redirectNotice, setRedirectNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    localStorage.setItem('sakhisilai_auth_user', JSON.stringify(currentUser));
     localStorage.setItem('sakhisilai_is_logged_in', isLoggedIn ? 'true' : 'false');
   }, [currentUser, isLoggedIn]);
 
@@ -75,6 +74,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleExpiredSession = () => {
       clearAccessToken();
       setIsLoggedIn(false);
+      setCurrentUser(NEW_CUSTOMER);
+      setCurrentRoleState('customer');
     };
     window.addEventListener('sakhisilai-auth-expired', handleExpiredSession);
     return () => window.removeEventListener('sakhisilai-auth-expired', handleExpiredSession);
@@ -100,6 +101,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         clearAccessToken();
         localStorage.setItem('sakhisilai_is_logged_in', 'false');
         setIsLoggedIn(false);
+        setCurrentUser(NEW_CUSTOMER);
+        setCurrentRoleState('customer');
       })
       .finally(() => {
         if (active) setIsAuthReady(true);
@@ -215,8 +218,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = () => {
     void logoutApi();
     setIsLoggedIn(false);
+    setCurrentUser(NEW_CUSTOMER);
+    setCurrentRoleState('customer');
     clearAccessToken();
     localStorage.setItem('sakhisilai_is_logged_in', 'false');
+    localStorage.removeItem('sakhisilai_auth_user');
+    [
+      'sakhisilai_tailors',
+      'sakhisilai_customers',
+      'sakhisilai_complaints',
+      'sakhisilai_designs',
+      'sakhisilai_orders',
+      'sakhisilai_custom_requests',
+      'sakhisilai_reviews',
+      'sakhisilai_notifications',
+      'sakhisilai_measurements'
+    ].forEach(key => localStorage.removeItem(key));
   };
 
   const updateUserProfile = (updates: Partial<User>) => {

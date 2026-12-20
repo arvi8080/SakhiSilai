@@ -93,16 +93,57 @@ export interface MeasurementProfile {
   additionalNotes?: string;
 }
 
-export type OrderStatus =
-  | 'requested'
-  | 'accepted'
-  | 'fabric_received'
-  | 'cutting_started'
-  | 'stitching'
-  | 'quality_check'
-  | 'ready'
-  | 'completed'
-  | 'cancelled';
+export const ORDER_STATUSES = [
+  'requested',
+  'assigned',
+  'accepted',
+  'fabric_received',
+  'cutting_started',
+  'stitching',
+  'quality_check',
+  'ready',
+  'delivered',
+  'completed',
+  'cancelled'
+] as const;
+
+export type OrderStatus = typeof ORDER_STATUSES[number];
+export type OrderPaymentStatus = 'cash_pending' | 'online_pending' | 'online_processing' | 'advance_paid' | 'fully_paid' | 'cash_received';
+export type OrderActionRole = 'customer' | 'sakhi' | 'admin';
+
+export const ORDER_STATUS_LABELS: Record<OrderStatus, { en: string; hi: string }> = {
+  requested: { en: 'Order requested', hi: 'ऑर्डर भेजा गया' },
+  assigned: { en: 'Waiting for Sakhi', hi: 'सखी की स्वीकृति का इंतज़ार' },
+  accepted: { en: 'Accepted by Sakhi', hi: 'सखी ने स्वीकार किया' },
+  fabric_received: { en: 'Fabric received', hi: 'कपड़ा प्राप्त हुआ' },
+  cutting_started: { en: 'Cutting started', hi: 'कटाई शुरू हुई' },
+  stitching: { en: 'Stitching in progress', hi: 'सिलाई जारी है' },
+  quality_check: { en: 'Quality check', hi: 'गुणवत्ता जाँच' },
+  ready: { en: 'Ready for handover', hi: 'सौंपने के लिए तैयार' },
+  delivered: { en: 'Handed over', hi: 'सौंप दिया गया' },
+  completed: { en: 'Order completed', hi: 'ऑर्डर पूरा हुआ' },
+  cancelled: { en: 'Order cancelled', hi: 'ऑर्डर रद्द हुआ' }
+};
+
+const ORDER_TRANSITIONS: Record<OrderStatus, Partial<Record<OrderStatus, OrderActionRole[]>>> = {
+  requested: { assigned: ['admin'], cancelled: ['customer', 'admin'] },
+  assigned: { accepted: ['sakhi'], requested: ['sakhi'], cancelled: ['customer', 'admin'] },
+  accepted: { fabric_received: ['sakhi', 'admin'] },
+  fabric_received: { cutting_started: ['sakhi', 'admin'] },
+  cutting_started: { stitching: ['sakhi', 'admin'] },
+  stitching: { quality_check: ['sakhi', 'admin'] },
+  quality_check: { ready: ['sakhi', 'admin'] },
+  ready: { delivered: ['sakhi', 'admin'] },
+  delivered: { completed: ['customer', 'admin'] },
+  completed: {},
+  cancelled: {}
+};
+
+export function getAllowedOrderTransitions(status: OrderStatus, role: OrderActionRole): OrderStatus[] {
+  return Object.entries(ORDER_TRANSITIONS[status])
+    .filter(([, roles]) => roles?.includes(role))
+    .map(([target]) => target as OrderStatus);
+}
 
 export interface StatusHistoryEntry {
   status: OrderStatus;
@@ -130,9 +171,10 @@ export interface Order {
   designTitle: string;
   designImage?: string;
   price: number;
+  sakhiAmount?: number;
   advancePaid: number;
   paymentMethod: 'cod' | 'upi' | 'partial_advance';
-  paymentStatus: 'pending' | 'advance_paid' | 'fully_paid';
+  paymentStatus: OrderPaymentStatus;
   status: OrderStatus;
   handoverMethod: FabricHandoverMethod;
   hasDeliveryAvailable: boolean;
@@ -241,7 +283,7 @@ export interface PaymentRecord {
   tailorId: string;
   amount: number;
   paymentMethod: 'cod' | 'upi' | 'partial_advance';
-  paymentStatus: 'pending' | 'advance_paid' | 'fully_paid';
+  paymentStatus: Extract<OrderPaymentStatus, 'advance_paid' | 'fully_paid'>;
   transactionId: string;
   timestamp: string;
   receiptUrl?: string;

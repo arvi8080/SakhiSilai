@@ -173,7 +173,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
         price: quote.total,
         advancePaid: 0,
         paymentMethod: 'cod',
-        paymentStatus: 'pending',
+        paymentStatus: 'cash_pending',
         handoverMethod: 'customer_drop',
         hasDeliveryAvailable: false,
         specialInstructions: notes.trim(),

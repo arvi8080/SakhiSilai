@@ -342,7 +342,7 @@ export const INITIAL_ORDERS: Order[] = [
     price: 600,
     advancePaid: 0,
     paymentMethod: 'cod',
-    paymentStatus: 'pending',
+    paymentStatus: 'cash_pending',
     status: 'stitching',
     handoverMethod: 'customer_drop',
     hasDeliveryAvailable: false,

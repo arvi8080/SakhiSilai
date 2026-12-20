@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { useLanguage } from '../../context/LanguageContext';
-import type { OrderStatus } from '../../types';
+import { ORDER_STATUS_LABELS, ORDER_STATUSES, type OrderStatus } from '../../types';
 import confetti from 'canvas-confetti';
 import {
   Clock,
@@ -19,45 +19,66 @@ interface OrderTrackingPageProps {
 }
 
 export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, setActiveTab }) => {
-  const { orders, addReview } = useData();
+  const { orders, addReview, updateOrderStatus } = useData();
   const { t, lang } = useLanguage();
 
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [completionSaving, setCompletionSaving] = useState(false);
+  const [completionError, setCompletionError] = useState('');
 
   const order = orders.find(o => o.id === orderId) || orders[0];
-  const contactUnlocked = ['accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'completed'].includes(order.status);
-
-  const steps: { status: OrderStatus; labelEn: string; labelHi: string }[] = [
-    { status: 'requested', labelEn: 'Order Requested', labelHi: 'ऑर्डर भेजा गया' },
-    { status: 'accepted', labelEn: 'Sakhi Accepted', labelHi: 'सखी ने स्वीकार किया' },
-    { status: 'fabric_received', labelEn: 'Fabric Received', labelHi: 'कपड़ा प्राप्त हुआ' },
-    { status: 'cutting_started', labelEn: 'Cutting Started', labelHi: 'कटाई शुरू हुई' },
-    { status: 'stitching', labelEn: 'Stitching in Progress', labelHi: 'सिलाई जारी है' },
-    { status: 'quality_check', labelEn: 'Quality Check Passed', labelHi: 'गुणवत्ता जाँच पास' },
-    { status: 'ready', labelEn: 'Ready', labelHi: 'तैयार' },
-    { status: 'completed', labelEn: 'Order Completed', labelHi: 'ऑर्डर पूरा हुआ' }
-  ];
-
-  const getStepIndex = (status: OrderStatus) => steps.findIndex(s => s.status === status);
-  const currentStepIndex = getStepIndex(order.status);
+  const steps = ORDER_STATUSES.filter(
+    (status): status is Exclude<OrderStatus, 'cancelled'> => status !== 'cancelled'
+  );
+  const contactUnlocked = ['accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered', 'completed'].includes(order?.status);
+  const currentStepIndex = order ? steps.findIndex(status => status === order.status) : -1;
+  const paymentStatusLabels = {
+    cash_pending: { en: 'Cash due at handover', hi: 'सौंपते समय नकद देना है' },
+    cash_received: { en: 'Cash received by Sakhi', hi: 'सखी ने नकद प्राप्त किया' },
+    online_pending: { en: 'Online payment pending', hi: 'ऑनलाइन भुगतान बाकी है' },
+    online_processing: { en: 'Online payment being verified', hi: 'ऑनलाइन भुगतान की पुष्टि हो रही है' },
+    advance_paid: { en: 'Advance paid; balance due at handover', hi: 'अग्रिम भुगतान हुआ; बाकी सौंपते समय देना है' },
+    fully_paid: { en: 'Fully paid', hi: 'पूरा भुगतान हुआ' }
+  };
 
   useEffect(() => {
-    if (order.status === 'completed') {
+    if (order?.status === 'completed') {
       confetti({
         particleCount: 80,
         spread: 70,
         origin: { y: 0.6 }
       });
     }
-  }, [order.status]);
+  }, [order?.status]);
+
+  const confirmCompletion = async () => {
+    if (!order) return;
+    setCompletionSaving(true);
+    setCompletionError('');
+    try {
+      await updateOrderStatus(order.id, 'completed', 'Customer confirmed handover');
+    } catch (error) {
+      setCompletionError(error instanceof Error ? error.message : 'Order completion could not be confirmed.');
+    } finally {
+      setCompletionSaving(false);
+    }
+  };
 
   const handleReviewSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     addReview(order.id, rating, comment);
     setReviewSubmitted(true);
   };
+
+  if (!order) {
+    return (
+      <div role="status" className="mx-auto max-w-2xl rounded-2xl border border-stone-200 bg-white p-6 text-center text-stone-700">
+        {lang === 'hi' ? 'यह ऑर्डर अभी उपलब्ध नहीं है।' : 'This order is not available yet.'}
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-8 animate-fade-in pb-16">
@@ -89,6 +110,9 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
             <span className="text-[10px] text-stone-300 block font-bold uppercase">Order total</span>
             <span className="font-extrabold text-xl text-amber-400">Total: ₹{order.price}</span>
             <span className="max-w-56 text-left text-[10px] text-stone-300">{t('bookingPaymentNote')}</span>
+            <span role="status" className="max-w-56 text-left text-[10px] font-bold text-emerald-200">
+              {lang === 'hi' ? paymentStatusLabels[order.paymentStatus].hi : paymentStatusLabels[order.paymentStatus].en}
+            </span>
           </div>
         </div>
       </div>
@@ -102,18 +126,20 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
             <span>{t('orderTrackerTitle')}</span>
           </h3>
           <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
-            Current Stage: {lang === 'hi' ? steps[currentStepIndex]?.labelHi : steps[currentStepIndex]?.labelEn}
+            {lang === 'hi' ? 'वर्तमान स्थिति:' : 'Current status:'}{' '}
+            {lang === 'hi' ? ORDER_STATUS_LABELS[order.status].hi : ORDER_STATUS_LABELS[order.status].en}
           </span>
         </div>
 
         {/* STEPPER PROGRESS */}
         <div className="relative pl-6 sm:pl-8 space-y-6 border-l-2 border-stone-200">
-          {steps.map((step, idx) => {
+          {steps.map((status, idx) => {
             const isDone = idx <= currentStepIndex;
             const isCurrent = idx === currentStepIndex;
+            const labels = ORDER_STATUS_LABELS[status];
 
             return (
-              <div key={step.status} className="relative flex items-start gap-4">
+              <div key={status} className="relative flex items-start gap-4">
                 {/* Step Circle Indicator */}
                 <div
                   className={`absolute -left-[31px] sm:-left-[39px] w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
@@ -130,7 +156,7 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
                 <div className="flex-1 bg-stone-50 p-3.5 rounded-2xl border border-stone-100">
                   <div className="flex items-center justify-between">
                     <h4 className={`font-bold text-xs sm:text-sm ${isDone ? 'text-stone-900' : 'text-stone-400'}`}>
-                      {lang === 'hi' ? step.labelHi : step.labelEn}
+                      {lang === 'hi' ? labels.hi : labels.en}
                     </h4>
                     {isCurrent && (
                       <span className="bg-amber-100 text-amber-800 text-[9px] font-bold px-2 py-0.5 rounded uppercase animate-pulse">
@@ -140,9 +166,9 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
                   </div>
 
                   {/* History Timestamp note if matched */}
-                  {order.statusHistory.find(h => h.status === step.status) && (
+                  {order.statusHistory.find(h => h.status === status) && (
                     <span className="text-[10px] text-stone-400 mt-1 block">
-                      Updated: {new Date(order.statusHistory.find(h => h.status === step.status)!.timestamp).toLocaleString()}
+                      {lang === 'hi' ? 'अपडेट:' : 'Updated:'} {new Date(order.statusHistory.find(h => h.status === status)!.timestamp).toLocaleString()}
                     </span>
                   )}
                 </div>
@@ -151,6 +177,27 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
           })}
         </div>
       </div>
+
+      {order.status === 'delivered' && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+          <p className="text-sm text-emerald-950">
+            {lang === 'hi'
+              ? 'कपड़े मिलने के बाद ऑर्डर पूरा होने की पुष्टि करें। नकद भुगतान की पुष्टि सखी अलग से करेगी।'
+              : 'After you receive the clothes, confirm that the order is complete. Cash receipt is confirmed separately by the Sakhi.'}
+          </p>
+          {completionError && <p role="alert" className="mt-3 text-sm text-red-800">{completionError}</p>}
+          <button
+            type="button"
+            disabled={completionSaving}
+            onClick={() => void confirmCompletion()}
+            className="mt-4 min-h-11 rounded-xl bg-emerald-800 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+          >
+            {completionSaving
+              ? (lang === 'hi' ? 'सहेज रहे हैं…' : 'Saving…')
+              : (lang === 'hi' ? 'ऑर्डर पूरा होने की पुष्टि करें' : 'Confirm order complete')}
+          </button>
+        </div>
+      )}
 
       <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
         <h3 className="font-extrabold text-stone-900">{t('bookingRequiredDate')}: {order.requiredDate}</h3>

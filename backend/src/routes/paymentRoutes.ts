@@ -1,8 +1,11 @@
-import { Router, Request, Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
-import { db } from '../data/db.js';
-import { asyncHandler, AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth.js';
-import type { PaymentRecord } from '../types/index.js';
+import mongoose from 'mongoose';
+import { asyncHandler, type AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth.js';
+import { Order } from '../models/Order.js';
+import { Payment } from '../models/Payment.js';
+import { PaymentIntent } from '../models/PaymentIntent.js';
+import { SakhiProfile } from '../models/SakhiProfile.js';
 
 export const paymentRouter = Router();
 
@@ -21,20 +24,106 @@ function razorpayAuthHeader() {
   return `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`;
 }
 
-function ownerForOrder(req: Request, orderId: string) {
+async function orderVisibleTo(req: Request, orderId: string) {
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = auth.role === 'tailor' ? db.tailors.find(item => item.userId === auth.userId) : undefined;
-  const order = db.getOrderById(orderId);
-  if (!order || (auth.role !== 'admin' && order.customerId !== auth.userId && order.tailorId !== tailor?.id)) return undefined;
-  return order;
+  const order = await Order.findById(orderId);
+  if (!order) return undefined;
+  if (auth.role === 'admin' || String(order.customer) === auth.userId) return order;
+  if (auth.role === 'sakhi' || auth.role === 'tailor') {
+    const profile = await SakhiProfile.findOne({ user: auth.userId }).select('_id').lean();
+    if (profile && String(order.sakhi) === String(profile._id)) return order;
+  }
+  return undefined;
 }
 
-paymentRouter.get('/order/:orderId', requireAuth, (req: Request, res: Response) => {
-  const { orderId } = req.params;
-  if (!ownerForOrder(req, orderId)) return res.status(404).json({ success: false, message: 'Order not found' });
-  const payments = db.getPaymentsByOrder(orderId);
+async function releasePaymentClaim(intentId: mongoose.Types.ObjectId, orderId: string) {
+  await Promise.all([
+    PaymentIntent.updateOne({ _id: intentId, status: 'processing' }, { $set: { status: 'created' } }),
+    Order.updateOne(
+      { _id: orderId, paymentStatus: 'online_processing', paymentTransactionId: { $in: [null, ''] } },
+      { $set: { paymentStatus: 'online_pending' } }
+    )
+  ]);
+}
+
+async function recordCapturedPayment(
+  intent: InstanceType<typeof PaymentIntent>,
+  providerPayment: { id: string; amount: number }
+) {
+  const session = await mongoose.startSession();
+  let result: { payment: InstanceType<typeof Payment>; order: InstanceType<typeof Order> } | undefined;
+  try {
+    await session.withTransaction(async () => {
+      const paymentStatus = intent.paymentMethod === 'partial_advance' ? 'advance_paid' : 'fully_paid';
+      const currentOrder = await Order.findById(intent.orderId).session(session);
+      if (!currentOrder || currentOrder.paymentMethod !== intent.paymentMethod || currentOrder.paymentStatus !== 'online_processing') {
+        throw new Error('Order is no longer awaiting this online payment');
+      }
+      const paymentData = {
+        id: `pay_${randomUUID()}`,
+        orderId: intent.orderId,
+        customerId: intent.ownerId,
+        tailorId: String((await Order.findById(intent.orderId).session(session))?.sakhi ?? ''),
+        amount: providerPayment.amount / 100,
+        paymentMethod: intent.paymentMethod,
+        paymentStatus,
+        transactionId: providerPayment.id,
+        timestamp: new Date().toISOString()
+      };
+
+      const payment = await Payment.findOneAndUpdate(
+        { transactionId: providerPayment.id },
+        { $setOnInsert: paymentData },
+        { new: true, upsert: true, setDefaultsOnInsert: true, session }
+      );
+      if (!payment || payment.orderId !== intent.orderId) {
+        throw new Error('Payment transaction is already linked to another order');
+      }
+
+      const order = await Order.findOneAndUpdate(
+        {
+          _id: intent.orderId,
+          paymentMethod: intent.paymentMethod,
+          paymentStatus: 'online_processing',
+          $or: [
+            { paymentTransactionId: { $exists: false } },
+            { paymentTransactionId: null },
+            { paymentTransactionId: providerPayment.id }
+          ]
+        },
+        {
+          $set: {
+            paymentMethod: intent.paymentMethod,
+            paymentStatus,
+            paymentTransactionId: providerPayment.id,
+            advancePaid: providerPayment.amount / 100
+          }
+        },
+        { new: true, runValidators: true, session }
+      );
+      if (!order) throw new Error('Order payment state could not be updated');
+
+      const updatedIntent = await PaymentIntent.findOneAndUpdate(
+        { _id: intent._id, status: 'processing' },
+        { $set: { status: 'paid', razorpayPaymentId: providerPayment.id } },
+        { new: true, session }
+      );
+      if (!updatedIntent) throw new Error('Payment attempt could not be finalized');
+      result = { payment, order };
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!result) throw new Error('Payment could not be recorded');
+  return result;
+}
+
+paymentRouter.get('/order/:orderId', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  const order = await orderVisibleTo(req, req.params.orderId);
+  if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+  const payments = await Payment.find({ orderId: String(order._id) }).sort({ timestamp: 1 }).lean();
   res.json({ success: true, count: payments.length, data: payments });
-});
+}));
 
 paymentRouter.post('/razorpay/orders', requireAuth, requireRole('customer'), asyncHandler(async (req: Request, res: Response) => {
   if (!razorpayConfigured()) return res.status(503).json({ success: false, message: 'Online payments are not configured yet' });
@@ -42,35 +131,57 @@ paymentRouter.post('/razorpay/orders', requireAuth, requireRole('customer'), asy
   const auth = (req as AuthenticatedRequest).auth!;
   const { orderId, paymentMethod } = req.body;
   const key = req.get('Idempotency-Key') || '';
-  const order = typeof orderId === 'string' ? db.getOrderById(orderId) : undefined;
-  if (!order || order.customerId !== auth.userId) return res.status(404).json({ success: false, message: 'Order not found' });
-  if (!['upi', 'partial_advance'].includes(paymentMethod) ||
-    !/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
+  const order = typeof orderId === 'string' ? await Order.findById(orderId) : undefined;
+  if (!order || String(order.customer) !== auth.userId) {
+    return res.status(404).json({ success: false, message: 'Order not found' });
+  }
+  if (!['upi', 'partial_advance'].includes(paymentMethod) || !/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
     return res.status(400).json({ success: false, message: 'Payment details or idempotency key are invalid' });
   }
+  if (order.paymentStatus === 'fully_paid' || order.paymentStatus === 'cash_received') {
+    return res.status(409).json({ success: false, message: 'This order has already been paid' });
+  }
 
-  const amountPaise = Math.round((paymentMethod === 'partial_advance' ? Math.min(200, order.price) : order.price) * 100);
-  let intent = db.getPaymentIntentByKey(key);
-  if (intent && (intent.ownerId !== auth.userId || intent.orderId !== order.id || intent.paymentMethod !== paymentMethod)) {
+  const amountPaise = Math.round(
+    (paymentMethod === 'partial_advance' ? Math.min(200, order.totalAmount) : order.totalAmount) * 100
+  );
+  if (amountPaise < 1) return res.status(400).json({ success: false, message: 'Order amount is invalid' });
+
+  let intent = await PaymentIntent.findOne({ idempotencyKey: key });
+  if (intent && (intent.ownerId !== auth.userId || intent.orderId !== String(order._id) || intent.paymentMethod !== paymentMethod)) {
     return res.status(409).json({ success: false, message: 'Idempotency key conflict' });
   }
   if (intent?.razorpayOrderId) {
-    return res.json({ success: true, data: { orderId: intent.razorpayOrderId, amount: intent.amountPaise, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID } });
+    if (intent.status === 'paid') {
+      return res.status(409).json({ success: false, message: 'This payment has already been completed' });
+    }
+    return res.json({
+      success: true,
+      data: { orderId: intent.razorpayOrderId, amount: intent.amountPaise, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID }
+    });
   }
-  if (intent?.status === 'creating') {
+  if (intent && ['creating', 'processing'].includes(intent.status)) {
     return res.status(409).json({ success: false, message: 'Payment order is still being initialized; retry shortly' });
   }
-
-  intent = {
-    idempotencyKey: key,
-    ownerId: auth.userId,
-    orderId: order.id,
-    amountPaise,
-    paymentMethod,
-    status: 'creating',
-    createdAt: new Date().toISOString()
-  };
-  db.upsertPaymentIntent(intent);
+  if (intent) {
+    intent.status = 'creating';
+    await intent.save();
+  } else {
+    try {
+      intent = await PaymentIntent.create({
+        idempotencyKey: key,
+        ownerId: auth.userId,
+        orderId: String(order._id),
+        amountPaise,
+        paymentMethod,
+        status: 'creating',
+        createdAt: new Date()
+      });
+    } catch (error) {
+      if ((error as { code?: number }).code !== 11000) throw error;
+      return res.status(409).json({ success: false, message: 'Payment order is being initialized; retry shortly' });
+    }
+  }
 
   try {
     const providerResponse = await fetch('https://api.razorpay.com/v1/orders', {
@@ -81,21 +192,40 @@ paymentRouter.post('/razorpay/orders', requireAuth, requireRole('customer'), asy
         amount: amountPaise,
         currency: 'INR',
         receipt: key.slice(0, 40),
-        notes: { orderId: order.id, customerId: auth.userId }
+        notes: { orderId: String(order._id), customerId: auth.userId }
       })
     });
     const providerOrder = await providerResponse.json() as { id?: string };
     if (!providerResponse.ok || !providerOrder.id) throw new Error('Razorpay could not create a payment order');
 
-    db.upsertPaymentIntent({ ...intent, razorpayOrderId: providerOrder.id, status: 'created' });
+    intent.razorpayOrderId = providerOrder.id;
+    intent.status = 'created';
+    await intent.save();
+    const updatedOrder = await Order.updateOne(
+      {
+        _id: order._id,
+        customer: auth.userId,
+        paymentStatus: { $in: ['cash_pending', 'online_pending', null] },
+        paymentTransactionId: { $in: [null, ''] }
+      },
+      { $set: { paymentMethod, paymentStatus: 'online_pending' } }
+    );
+    if (updatedOrder.matchedCount !== 1) {
+      await PaymentIntent.updateOne({ _id: intent._id }, { $set: { status: 'failed' } });
+      return res.status(409).json({ success: false, message: 'Order payment state changed; refresh the order and retry' });
+    }
     res.status(201).json({
       success: true,
       data: { orderId: providerOrder.id, amount: amountPaise, currency: 'INR', keyId: process.env.RAZORPAY_KEY_ID }
     });
   } catch (error) {
-    db.upsertPaymentIntent({ ...intent, status: 'failed' });
-    process.stderr.write(`${JSON.stringify({ level: 'error', event: 'payment_order_creation_failed', message: error instanceof Error ? error.message : 'unknown' })}\n`);
-    return res.status(502).json({ success: false, message: 'Payment provider could not create checkout. Please retry.' });
+    await PaymentIntent.updateOne({ _id: intent._id }, { $set: { status: 'failed' } });
+    process.stderr.write(`${JSON.stringify({
+      level: 'error',
+      event: 'payment_order_creation_failed',
+      message: error instanceof Error ? error.message : 'unknown'
+    })}\n`);
+    res.status(502).json({ success: false, message: 'Payment provider could not create checkout. Please retry.' });
   }
 }));
 
@@ -108,11 +238,15 @@ paymentRouter.post('/razorpay/verify', requireAuth, requireRole('customer'), asy
     return res.status(400).json({ success: false, message: 'Payment verification fields are required' });
   }
 
-  const intent = db.getPaymentIntentByRazorpayOrderId(razorpayOrderId);
-  if (!intent || intent.ownerId !== auth.userId) return res.status(404).json({ success: false, message: 'Payment order not found' });
+  const intent = await PaymentIntent.findOne({ razorpayOrderId, ownerId: auth.userId });
+  if (!intent) return res.status(404).json({ success: false, message: 'Payment order not found' });
   if (intent.status === 'paid') {
-    const payment = db.getPaymentsByOrder(intent.orderId).find(record => record.transactionId === intent.razorpayPaymentId);
-    return res.json({ success: true, replayed: true, data: { payment, order: db.getOrderById(intent.orderId) } });
+    const payment = await Payment.findOne({ transactionId: intent.razorpayPaymentId }).lean();
+    const order = await Order.findById(intent.orderId).lean();
+    return res.json({ success: true, replayed: true, data: { payment, order } });
+  }
+  if (intent.status !== 'created') {
+    return res.status(409).json({ success: false, message: 'Payment is not ready to be verified' });
   }
 
   const expectedSignature = createHmac('sha256', process.env.RAZORPAY_KEY_SECRET!)
@@ -121,48 +255,60 @@ paymentRouter.post('/razorpay/verify', requireAuth, requireRole('customer'), asy
     return res.status(400).json({ success: false, message: 'Payment signature is invalid' });
   }
 
-  let providerPayment: { id?: string; order_id?: string; amount?: number; currency?: string; status?: string };
+  const claimedIntent = await PaymentIntent.findOneAndUpdate(
+    { _id: intent._id, status: 'created' },
+    { $set: { status: 'processing' } },
+    { new: true }
+  );
+  if (!claimedIntent) {
+    return res.status(409).json({ success: false, message: 'Payment verification is already in progress' });
+  }
+  const lockedOrder = await Order.findOneAndUpdate(
+    {
+      _id: intent.orderId,
+      customer: auth.userId,
+      paymentMethod: intent.paymentMethod,
+      paymentStatus: 'online_pending',
+      paymentTransactionId: { $in: [null, ''] }
+    },
+    { $set: { paymentStatus: 'online_processing' } },
+    { new: true }
+  );
+  if (!lockedOrder) {
+    await PaymentIntent.updateOne({ _id: intent._id, status: 'processing' }, { $set: { status: 'created' } });
+    return res.status(409).json({ success: false, message: 'Order is not awaiting this payment' });
+  }
+
   try {
     const providerResponse = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`, {
       headers: { Authorization: razorpayAuthHeader() },
       signal: AbortSignal.timeout(10_000)
     });
-    providerPayment = await providerResponse.json() as typeof providerPayment;
-    if (!providerResponse.ok) return res.status(502).json({ success: false, message: 'Payment provider could not confirm the payment' });
-  } catch {
-    return res.status(502).json({ success: false, message: 'Payment provider is temporarily unavailable' });
-  }
-  if (providerPayment.id !== razorpayPaymentId || providerPayment.order_id !== razorpayOrderId ||
-    providerPayment.amount !== intent.amountPaise || providerPayment.currency !== 'INR' || providerPayment.status !== 'captured') {
-    return res.status(409).json({ success: false, message: 'Payment is not confirmed as captured by the provider' });
-  }
+    const providerPayment = await providerResponse.json() as {
+      id?: string; order_id?: string; amount?: number; currency?: string; status?: string;
+    };
+    if (!providerResponse.ok) {
+      await releasePaymentClaim(intent._id, intent.orderId);
+      return res.status(502).json({ success: false, message: 'Payment provider could not confirm the payment' });
+    }
+    if (typeof providerPayment.amount !== 'number' || providerPayment.id !== razorpayPaymentId || providerPayment.order_id !== razorpayOrderId ||
+      providerPayment.amount !== intent.amountPaise || providerPayment.currency !== 'INR' || providerPayment.status !== 'captured') {
+      await releasePaymentClaim(intent._id, intent.orderId);
+      return res.status(409).json({ success: false, message: 'Payment is not confirmed as captured by the provider' });
+    }
 
-  const order = db.getOrderById(intent.orderId);
-  if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-  const paymentStatus = intent.paymentMethod === 'partial_advance' ? 'advance_paid' : 'fully_paid';
-  const payment: PaymentRecord = {
-    id: `pay_${randomUUID()}`,
-    orderId: order.id,
-    customerId: auth.userId,
-    tailorId: order.tailorId,
-    amount: intent.amountPaise / 100,
-    paymentMethod: intent.paymentMethod,
-    paymentStatus,
-    transactionId: razorpayPaymentId,
-    timestamp: new Date().toISOString()
-  };
-
-  if (intent.status !== 'paid') {
-    db.addPayment(payment);
-    db.updateOrderPayment(order.id, paymentStatus, payment.amount);
-    db.upsertPaymentIntent({ ...intent, razorpayPaymentId, status: 'paid' });
+    const recorded = await recordCapturedPayment(claimedIntent, {
+      id: razorpayPaymentId,
+      amount: providerPayment.amount
+    });
+    res.json({ success: true, data: recorded });
+  } catch (error) {
+    await releasePaymentClaim(intent._id, intent.orderId);
+    throw error;
   }
-
-  const savedPayment = db.getPaymentsByOrder(order.id).find(record => record.transactionId === razorpayPaymentId) || payment;
-  res.json({ success: true, data: { payment: savedPayment, order: db.getOrderById(order.id) } });
 }));
 
-paymentRouter.post('/razorpay/webhook', (req: Request, res: Response) => {
+paymentRouter.post('/razorpay/webhook', asyncHandler(async (req: Request, res: Response) => {
   if (!razorpayConfigured()) return res.status(503).json({ success: false, message: 'Online payments are not configured yet' });
   const signature = req.get('x-razorpay-signature') || '';
   const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
@@ -171,33 +317,45 @@ paymentRouter.post('/razorpay/webhook', (req: Request, res: Response) => {
   const expected = createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET!).update(rawBody).digest('hex');
   if (!secureEquals(expected, signature)) return res.status(401).json({ success: false, message: 'Invalid webhook signature' });
 
-  const event = req.body as any;
+  const event = req.body as {
+    event?: string;
+    payload?: { payment?: { entity?: { id?: string; order_id?: string; amount?: number; currency?: string; status?: string } } };
+  };
   if (event.event === 'payment.captured') {
-    const payment = event.payload?.payment?.entity;
-    const intent = payment?.order_id
-      ? db.getPaymentIntentByRazorpayOrderId(payment.order_id)
-      : undefined;
-    if (intent && payment?.id && payment.status === 'captured' && payment.amount === intent.amountPaise && payment.currency === 'INR') {
-      const order = db.getOrderById(intent.orderId);
-      if (order && intent.status !== 'paid') {
-        const paymentStatus = intent.paymentMethod === 'partial_advance' ? 'advance_paid' : 'fully_paid';
-        const paymentRecord: PaymentRecord = {
-          id: `pay_${randomUUID()}`,
-          orderId: order.id,
-          customerId: intent.ownerId,
-          tailorId: order.tailorId,
-          amount: payment.amount / 100,
-          paymentMethod: intent.paymentMethod,
-          paymentStatus,
-          transactionId: payment.id,
-          timestamp: new Date().toISOString()
-        };
-        db.addPayment(paymentRecord);
-        db.updateOrderPayment(order.id, paymentStatus, paymentRecord.amount);
-        db.upsertPaymentIntent({ ...intent, razorpayPaymentId: payment.id, status: 'paid' });
+    const providerPayment = event.payload?.payment?.entity;
+    if (providerPayment?.id && providerPayment.order_id && typeof providerPayment.amount === 'number' && Number.isInteger(providerPayment.amount)
+      && providerPayment.currency === 'INR' && providerPayment.status === 'captured') {
+      const intent = await PaymentIntent.findOne({ razorpayOrderId: providerPayment.order_id });
+      if (intent?.status === 'created' && providerPayment.amount === intent.amountPaise) {
+        const claimedIntent = await PaymentIntent.findOneAndUpdate(
+          { _id: intent._id, status: 'created' },
+          { $set: { status: 'processing' } },
+          { new: true }
+        );
+        if (claimedIntent) {
+          const lockedOrder = await Order.findOneAndUpdate(
+            {
+              _id: intent.orderId,
+              paymentMethod: intent.paymentMethod,
+              paymentStatus: 'online_pending',
+              paymentTransactionId: { $in: [null, ''] }
+            },
+            { $set: { paymentStatus: 'online_processing' } },
+            { new: true }
+          );
+          if (!lockedOrder) {
+            await PaymentIntent.updateOne({ _id: intent._id, status: 'processing' }, { $set: { status: 'created' } });
+            return res.status(409).json({ success: false, message: 'Order is not awaiting this payment' });
+          }
+          try {
+            await recordCapturedPayment(claimedIntent, { id: providerPayment.id, amount: providerPayment.amount });
+          } catch (error) {
+            await releasePaymentClaim(intent._id, intent.orderId);
+            throw error;
+          }
+        }
       }
     }
   }
-
   res.json({ success: true, received: true });
-});
+}));

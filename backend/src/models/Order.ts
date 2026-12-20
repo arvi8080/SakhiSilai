@@ -17,10 +17,28 @@ const orderSchema = new Schema({
   fabricProvidedBy: { type: String, enum: ['customer', 'sakhi'], required: true },
   referenceImages: { type: [String], validate: [(v: string[]) => v.length <= 5, 'Maximum 5 images'] },
   deadline: { type: Date, required: true },
-  status: { type: String, enum: ['placed', 'assigned', 'accepted', 'stitching', 'ready', 'delivered', 'completed', 'cancelled', 'rejected'], default: 'placed', index: true },
+  status: {
+    type: String,
+    enum: [
+      'requested', 'assigned', 'accepted', 'fabric_received', 'cutting_started',
+      'stitching', 'quality_check', 'ready', 'delivered', 'completed', 'cancelled',
+      'placed', 'rejected'
+    ],
+    default: 'requested',
+    index: true
+  },
   statusHistory: [{ status: String, changedBy: { type: Schema.Types.ObjectId, ref: 'User' }, at: { type: Date, default: Date.now }, note: String }],
   totalAmount: { type: Number, required: true, min: 0 },
   advancePaid: { type: Number, default: 0, min: 0 },
+  paymentMethod: { type: String, enum: ['cod', 'upi', 'partial_advance'], default: 'cod' },
+  paymentStatus: {
+    type: String,
+    enum: ['cash_pending', 'online_pending', 'online_processing', 'advance_paid', 'fully_paid', 'cash_received'],
+    default: 'cash_pending'
+  },
+  cashReceivedAt: Date,
+  cashReceivedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  paymentTransactionId: String,
   commissionPercent: { type: Number, required: true, min: 0, max: 100 },
   commissionAmount: { type: Number, required: true, min: 0 },
   sakhiAmount: { type: Number, required: true, min: 0 },

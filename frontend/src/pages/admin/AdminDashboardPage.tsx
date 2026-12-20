@@ -20,7 +20,7 @@ import {
   XCircle,
   Lock
 } from 'lucide-react';
-import type { OrderStatus } from '../../types';
+import { getAllowedOrderTransitions, ORDER_STATUS_LABELS, type OrderStatus } from '../../types';
 import {
   broadcastNotificationApi,
   fetchAdminStats,
@@ -76,6 +76,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   const [verifyingTailorId, setVerifyingTailorId] = useState<string | null>(null);
   const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState('');
+  const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -133,6 +135,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   const [newVillageName, setNewVillageName] = useState('');
   const [newDistrictName, setNewDistrictName] = useState('');
   const [newStateName, setNewStateName] = useState('');
+  const [locationMutationError, setLocationMutationError] = useState('');
+  const [locationMutationLoading, setLocationMutationLoading] = useState(false);
 
   // Broadcast Form
   const [broadcastTitle, setBroadcastTitle] = useState('');
@@ -160,6 +164,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
       setTailorVerificationError(error instanceof Error ? error.message : 'Could not update tailor approval. Please try again.');
     } finally {
       setVerifyingTailorId(null);
+    }
+  };
+
+  const handleOrderStatusChange = async (orderId: string, status: OrderStatus) => {
+    setSavingOrderId(orderId);
+    setOrderActionError('');
+    try {
+      await updateOrderStatus(orderId, status, 'Admin status update');
+    } catch (error) {
+      setOrderActionError(error instanceof Error ? error.message : 'Order status could not be updated.');
+    } finally {
+      setSavingOrderId(null);
     }
   };
 
@@ -266,11 +282,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   };
 
   // Submit Village
-  const handleAddVillage = (e: React.FormEvent) => {
+  const handleAddVillage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newVillageName) return;
-    addVillageToDistrict(targetStateId, targetDistId, newVillageName);
-    setNewVillageName('');
+    if (!newVillageName || locationMutationLoading) return;
+    setLocationMutationLoading(true);
+    setLocationMutationError('');
+    try {
+      await addVillageToDistrict(targetStateId, targetDistId, newVillageName);
+      setNewVillageName('');
+    } catch (error) {
+      setLocationMutationError(error instanceof Error ? error.message : 'Village could not be added.');
+    } finally {
+      setLocationMutationLoading(false);
+    }
   };
 
   // Submit District
@@ -812,7 +836,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
 
                 {/* STATUS FILTER PILLS */}
                 <div className="flex gap-2 overflow-x-auto pb-1 text-xs font-bold scrollbar-none">
-                  {['all', 'requested', 'accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'completed', 'cancelled'].map(st => (
+                  {['all', 'requested', 'assigned', 'accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered', 'completed', 'cancelled'].map(st => (
                     <button
                       key={st}
                       onClick={() => setOrderStatusFilter(st)}
@@ -829,6 +853,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
               </div>
 
               {/* ORDERS LIST */}
+              {orderActionError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{orderActionError}</p>}
               <div className="space-y-4">
                 {orders
                   .filter(o => orderStatusFilter === 'all' || o.status === orderStatusFilter)
@@ -843,7 +868,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-black text-stone-900">₹{ord.price}</span>
                           <span className="bg-pink-100 text-[#E91E63] font-black text-[10px] uppercase px-3 py-1 rounded-full">
-                            {ord.status.replace('_', ' ')}
+                            {lang === 'hi' ? ORDER_STATUS_LABELS[ord.status].hi : ORDER_STATUS_LABELS[ord.status].en}
                           </span>
                         </div>
                       </div>
@@ -869,16 +894,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                           <span className="text-stone-500 text-[11px]">Force Admin Update:</span>
                           <select
                             value={ord.status}
-                            onChange={e => updateOrderStatus(ord.id, e.target.value as OrderStatus, 'Admin manual override')}
+                            disabled={savingOrderId === ord.id}
+                            onChange={e => void handleOrderStatusChange(ord.id, e.target.value as OrderStatus)}
                             className="bg-stone-100 border border-stone-300 rounded-xl px-2.5 py-1 text-xs font-bold text-stone-800"
                           >
-                            <option value="requested">Requested</option>
-                            <option value="accepted">Accepted</option>
-                            <option value="fabric_received">Fabric Received</option>
-                            <option value="stitching">Stitching in Progress</option>
-                            <option value="ready">Ready</option>
-                            <option value="completed">Completed</option>
-                            <option value="cancelled">Cancelled</option>
+                            <option value={ord.status}>{lang === 'hi' ? ORDER_STATUS_LABELS[ord.status].hi : ORDER_STATUS_LABELS[ord.status].en}</option>
+                            {getAllowedOrderTransitions(ord.status, 'admin').map(status => (
+                              <option key={status} value={status}>
+                                {lang === 'hi' ? ORDER_STATUS_LABELS[status].hi : ORDER_STATUS_LABELS[status].en}
+                              </option>
+                            ))}
                           </select>
                         </div>
                       </div>
@@ -1033,6 +1058,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                 {/* Add Village Form */}
                 <form onSubmit={handleAddVillage} className="space-y-2">
                   <label className="block text-stone-700">+ Add Village to District</label>
+                  {locationMutationError && <p role="alert" className="text-sm text-red-700">{locationMutationError}</p>}
                   <select
                     value={targetDistId}
                     onChange={e => setTargetDistId(e.target.value)}
@@ -1050,8 +1076,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                     className="w-full bg-white border border-stone-300 rounded-xl p-2.5"
                     required
                   />
-                  <button type="submit" className="w-full py-2 bg-emerald-700 text-white rounded-xl shadow">
-                    Add Village
+                  <button type="submit" disabled={locationMutationLoading} className="w-full py-2 bg-emerald-700 text-white rounded-xl shadow disabled:opacity-50">
+                    {locationMutationLoading ? 'Saving...' : 'Add Village'}
                   </button>
                 </form>
               </div>

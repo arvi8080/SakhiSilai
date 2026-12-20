@@ -28,13 +28,14 @@ import {
   XCircle,
   Lock
 } from 'lucide-react';
+import { getAllowedOrderTransitions, ORDER_STATUS_LABELS, type OrderStatus } from '../../types';
 
 interface TailorDashboardPageProps {
   setActiveTab: (tab: string) => void;
 }
 
 export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
-  const { tailors, designs, orders, customRequests, updateOrderStatus, updateTailorAvailability, updateTailorCapacity, updateTailorProfile, addTailorGalleryImage, deleteTailorGalleryImage, addDesign, updateDesignService, deleteDesign, submitQuoteOffer } = useData();
+  const { tailors, designs, orders, customRequests, updateOrderStatus, confirmCashPayment, updateTailorAvailability, updateTailorCapacity, updateTailorProfile, addTailorGalleryImage, deleteTailorGalleryImage, addDesign, updateDesignService, deleteDesign, submitQuoteOffer } = useData();
   const { currentUser } = useAuth();
   const { lang, t } = useLanguage();
 
@@ -48,6 +49,10 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
   const [savingDesignLinkId, setSavingDesignLinkId] = useState<string | null>(null);
   const [fullHomeAddress, setFullHomeAddress] = useState('');
   const [addressSaveError, setAddressSaveError] = useState('');
+  const [orderActionError, setOrderActionError] = useState('');
+  const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
+  const [tailorSettingsSaving, setTailorSettingsSaving] = useState(false);
+  const [tailorSettingsError, setTailorSettingsError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -90,6 +95,32 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
       setPriceMessage(error instanceof Error ? error.message : 'Could not save prices.');
     } finally {
       setIsSavingPrices(false);
+    }
+  };
+
+  const saveAvailability = async (availability: 'available' | 'limited' | 'unavailable') => {
+    if (tailorSettingsSaving) return;
+    setTailorSettingsSaving(true);
+    setTailorSettingsError('');
+    try {
+      await updateTailorAvailability(tailor.id, availability);
+    } catch (error) {
+      setTailorSettingsError(error instanceof Error ? error.message : 'Availability could not be updated.');
+    } finally {
+      setTailorSettingsSaving(false);
+    }
+  };
+
+  const saveCapacity = async (capacity: number) => {
+    if (tailorSettingsSaving) return;
+    setTailorSettingsSaving(true);
+    setTailorSettingsError('');
+    try {
+      await updateTailorCapacity(tailor.id, capacity);
+    } catch (error) {
+      setTailorSettingsError(error instanceof Error ? error.message : 'Workload capacity could not be updated.');
+    } finally {
+      setTailorSettingsSaving(false);
     }
   };
   const [showAddDesignModal, setShowAddDesignModal] = useState(false);
@@ -158,9 +189,9 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
   const [deletingGalleryImageIndex, setDeletingGalleryImageIndex] = useState<number | null>(null);
 
   const tailorOrders = orders.filter(o => o.tailorId === tailor.id);
-  const newRequests = tailorOrders.filter(o => o.status === 'requested');
+  const newRequests = tailorOrders.filter(o => o.status === 'assigned');
   const activeOrders = tailorOrders.filter(
-    o => o.status !== 'requested' && o.status !== 'completed' && o.status !== 'cancelled'
+    o => o.status !== 'requested' && o.status !== 'assigned' && o.status !== 'completed' && o.status !== 'cancelled'
   );
   const completedOrders = tailorOrders.filter(o => o.status === 'completed');
 
@@ -169,8 +200,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
     r => r.customerVillage.toLowerCase() === tailor.village.toLowerCase() && r.status === 'open'
   );
 
-  // Earnings calculations (100% tailor payout model)
-  const totalEarned = completedOrders.reduce((sum, o) => sum + o.price, 0);
+  const totalEarned = completedOrders.reduce((sum, order) => sum + (order.sakhiAmount ?? 0), 0);
 
   if (!matchedTailor) {
     return (
@@ -307,22 +337,49 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
     }
   };
 
-  const handleSendQuote = (e: React.FormEvent) => {
+  const saveOrderTransition = async (orderId: string, status: OrderStatus, note?: string) => {
+    setSavingOrderId(orderId);
+    setOrderActionError('');
+    try {
+      await updateOrderStatus(orderId, status, note);
+    } catch (error) {
+      setOrderActionError(error instanceof Error ? error.message : 'Order status could not be updated.');
+    } finally {
+      setSavingOrderId(null);
+    }
+  };
+
+  const saveCashReceipt = async (orderId: string) => {
+    setSavingOrderId(orderId);
+    setOrderActionError('');
+    try {
+      await confirmCashPayment(orderId);
+    } catch (error) {
+      setOrderActionError(error instanceof Error ? error.message : 'Cash receipt could not be confirmed.');
+    } finally {
+      setSavingOrderId(null);
+    }
+  };
+
+  const handleSendQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quoteModalReqId) return;
 
-    submitQuoteOffer(quoteModalReqId, {
-      tailorId: tailor.id,
-      tailorName: tailor.name,
-      tailorVillage: tailor.village,
-      tailorRating: tailor.rating,
-      tailorPhone: tailor.phone,
-      price: Number(quotePrice),
-      estDays: Number(quoteDays),
-      note: quoteNote
-    });
-
-    setQuoteModalReqId(null);
+    try {
+      await submitQuoteOffer(quoteModalReqId, {
+        tailorId: tailor.id,
+        tailorName: tailor.name,
+        tailorVillage: tailor.village,
+        tailorRating: tailor.rating,
+        tailorPhone: tailor.phone,
+        price: Number(quotePrice),
+        estDays: Number(quoteDays),
+        note: quoteNote
+      });
+      setQuoteModalReqId(null);
+    } catch (error) {
+      setOrderActionError(error instanceof Error ? error.message : 'Quote could not be sent.');
+    }
   };
 
   return (
@@ -356,7 +413,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
 
           {/* Quick Stats Pill */}
           <div className="bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/15 text-right w-full sm:w-auto flex sm:block justify-between items-center">
-            <span className="text-[10px] text-stone-300 font-bold uppercase block">Total Earnings (100% Payout)</span>
+            <span className="text-[10px] text-stone-300 font-bold uppercase block">Total Earnings (server-calculated)</span>
             <span className="font-extrabold text-2xl text-emerald-400">₹{totalEarned}</span>
           </div>
         </div>
@@ -380,7 +437,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
             <label className="text-xs font-bold text-stone-300 block">{t('availabilityStatus')}</label>
             <div className="flex gap-2">
               <button
-                onClick={() => updateTailorAvailability(tailor.id, 'available')}
+                onClick={() => void saveAvailability('available')}
+                disabled={tailorSettingsSaving}
                 className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${
                   tailor.availability === 'available' ? 'bg-emerald-500 text-white shadow-lg' : 'bg-white/10 text-stone-300'
                 }`}
@@ -388,7 +446,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                 <span>🟢 {t('availableNow')}</span>
               </button>
               <button
-                onClick={() => updateTailorAvailability(tailor.id, 'limited')}
+                onClick={() => void saveAvailability('limited')}
+                disabled={tailorSettingsSaving}
                 className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${
                   tailor.availability === 'limited' ? 'bg-amber-500 text-white shadow-lg' : 'bg-white/10 text-stone-300'
                 }`}
@@ -396,7 +455,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                 <span>🟡 {t('limitedSlots')}</span>
               </button>
               <button
-                onClick={() => updateTailorAvailability(tailor.id, 'unavailable')}
+                onClick={() => void saveAvailability('unavailable')}
+                disabled={tailorSettingsSaving}
                 className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 ${
                   tailor.availability === 'unavailable' ? 'bg-red-500 text-white shadow-lg' : 'bg-white/10 text-stone-300'
                 }`}
@@ -423,14 +483,16 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
               </div>
               <div className="flex items-center gap-1">
                 <button
-                  onClick={() => updateTailorCapacity(tailor.id, Math.max(1, tailor.maxActiveOrders - 1))}
-                  className="w-7 h-7 bg-white/20 hover:bg-white/30 rounded-lg text-white font-bold"
+                  onClick={() => void saveCapacity(Math.max(1, tailor.maxActiveOrders - 1))}
+                  disabled={tailorSettingsSaving}
+                  className="w-7 h-7 bg-white/20 hover:bg-white/30 rounded-lg text-white font-bold disabled:opacity-50"
                 >
                   -
                 </button>
                 <button
-                  onClick={() => updateTailorCapacity(tailor.id, tailor.maxActiveOrders + 1)}
-                  className="w-7 h-7 bg-white/20 hover:bg-white/30 rounded-lg text-white font-bold"
+                  onClick={() => void saveCapacity(tailor.maxActiveOrders + 1)}
+                  disabled={tailorSettingsSaving}
+                  className="w-7 h-7 bg-white/20 hover:bg-white/30 rounded-lg text-white font-bold disabled:opacity-50"
                 >
                   +
                 </button>
@@ -438,6 +500,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
             </div>
           </div>
         </div>
+        {tailorSettingsError && <p role="alert" className="text-sm text-red-200">{tailorSettingsError}</p>}
       </div>
 
       {/* DASHBOARD TABS */}
@@ -589,7 +652,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                   {/* TOUCH ACTION BUTTONS */}
                   <div className="flex gap-3 pt-2">
                     <button
-                      onClick={() => updateOrderStatus(ord.id, 'accepted', 'Tailor accepted order')}
+                      disabled={savingOrderId === ord.id}
+                      onClick={() => void saveOrderTransition(ord.id, 'accepted', 'Tailor accepted order')}
                       className="flex-1 py-3 bg-[#1B4D3E] hover:bg-[#133A2E] text-white font-extrabold text-xs rounded-xl shadow transition flex items-center justify-center gap-1.5"
                     >
                       <CheckCircle className="w-4 h-4" />
@@ -597,7 +661,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                     </button>
 
                     <button
-                      onClick={() => updateOrderStatus(ord.id, 'cancelled', 'Tailor declined order')}
+                      disabled={savingOrderId === ord.id}
+                      onClick={() => void saveOrderTransition(ord.id, 'requested', 'Sakhi declined the request')}
                       className="py-3 px-5 bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-xs rounded-xl transition"
                     >
                       {t('declineOrder')}
@@ -643,6 +708,7 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
       {activeTabSub === 'active' && (
         <div className="space-y-6">
           <h3 className="font-extrabold text-lg text-stone-900">Active Work Orders ({activeOrders.length})</h3>
+          {orderActionError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{orderActionError}</p>}
 
           {activeOrders.length === 0 ? (
             <p className="text-xs text-stone-400 bg-white p-6 rounded-2xl border border-stone-200 text-center">
@@ -666,7 +732,11 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                         ? '✅ Fully Paid'
                         : ord.paymentStatus === 'advance_paid'
                         ? `⚡ Advance ₹${ord.advancePaid} Paid (Due ₹${ord.price - (ord.advancePaid || 0)})`
-                        : `💵 COD Due ₹${ord.price}`}
+                        : ord.paymentStatus === 'cash_received'
+                          ? 'Cash received'
+                          : ord.paymentMethod === 'cod'
+                            ? `Cash due ₹${ord.price}`
+                            : 'Online payment pending'}
                     </span>
                   </div>
                 </div>
@@ -678,7 +748,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <button
-                      onClick={() => updateOrderStatus(ord.id, 'fabric_received')}
+                      disabled={savingOrderId === ord.id || !getAllowedOrderTransitions(ord.status, 'sakhi').includes('fabric_received')}
+                      onClick={() => void saveOrderTransition(ord.id, 'fabric_received')}
                       className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
                         ord.status === 'fabric_received'
                           ? 'bg-[#1B4D3E] text-white border-[#1B4D3E]'
@@ -689,7 +760,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                     </button>
 
                     <button
-                      onClick={() => updateOrderStatus(ord.id, 'cutting_started')}
+                      disabled={savingOrderId === ord.id || !getAllowedOrderTransitions(ord.status, 'sakhi').includes('cutting_started')}
+                      onClick={() => void saveOrderTransition(ord.id, 'cutting_started')}
                       className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
                         ord.status === 'cutting_started'
                           ? 'bg-[#1B4D3E] text-white border-[#1B4D3E]'
@@ -700,7 +772,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                     </button>
 
                     <button
-                      onClick={() => updateOrderStatus(ord.id, 'stitching')}
+                      disabled={savingOrderId === ord.id || !getAllowedOrderTransitions(ord.status, 'sakhi').includes('stitching')}
+                      onClick={() => void saveOrderTransition(ord.id, 'stitching')}
                       className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
                         ord.status === 'stitching'
                           ? 'bg-[#1B4D3E] text-white border-[#1B4D3E]'
@@ -711,7 +784,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                     </button>
 
                     <button
-                      onClick={() => updateOrderStatus(ord.id, 'quality_check')}
+                      disabled={savingOrderId === ord.id || !getAllowedOrderTransitions(ord.status, 'sakhi').includes('quality_check')}
+                      onClick={() => void saveOrderTransition(ord.id, 'quality_check')}
                       className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
                         ord.status === 'quality_check'
                           ? 'bg-[#1B4D3E] text-white border-[#1B4D3E]'
@@ -722,7 +796,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                     </button>
 
                     <button
-                      onClick={() => updateOrderStatus(ord.id, 'ready')}
+                      disabled={savingOrderId === ord.id || !getAllowedOrderTransitions(ord.status, 'sakhi').includes('ready')}
+                      onClick={() => void saveOrderTransition(ord.id, 'ready')}
                       className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
                         ord.status === 'ready'
                           ? 'bg-amber-600 text-white border-amber-600'
@@ -734,14 +809,32 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
                   </div>
                 </div>
 
-                {/* MARK COMPLETED BUTTON */}
-                <div className="pt-3 border-t border-stone-100 flex justify-end">
-                  <button
-                    onClick={() => updateOrderStatus(ord.id, 'completed', 'Order completed and payment received')}
-                    className="px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs rounded-xl shadow transition"
-                  >
-                    ✓ Mark Order Completed & Payment Received
-                  </button>
+                <div className="pt-3 border-t border-stone-100 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-sm text-stone-600">
+                    {lang === 'hi'
+                      ? `वर्तमान स्थिति: ${ORDER_STATUS_LABELS[ord.status].hi}`
+                      : `Current status: ${ORDER_STATUS_LABELS[ord.status].en}`}
+                  </p>
+                  {ord.status === 'ready' && (
+                    <button
+                      type="button"
+                      disabled={savingOrderId === ord.id}
+                      onClick={() => void saveOrderTransition(ord.id, 'delivered', 'Order handed over')}
+                      className="min-h-11 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                    >
+                      {lang === 'hi' ? 'ऑर्डर सौंप दिया' : 'Mark handed over'}
+                    </button>
+                  )}
+                  {ord.status === 'delivered' && ord.paymentMethod === 'cod' && ord.paymentStatus === 'cash_pending' && (
+                    <button
+                      type="button"
+                      disabled={savingOrderId === ord.id}
+                      onClick={() => void saveCashReceipt(ord.id)}
+                      className="min-h-11 rounded-xl border border-emerald-700 px-5 py-2.5 text-sm font-bold text-emerald-800 disabled:opacity-50"
+                    >
+                      {lang === 'hi' ? 'नकद भुगतान मिलने की पुष्टि करें' : 'Confirm cash received'}
+                    </button>
+                  )}
                 </div>
               </div>
             ))
@@ -893,16 +986,11 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
       {/* TAB 4: EARNINGS DASHBOARD */}
       {activeTabSub === 'earnings' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-md space-y-1">
-              <span className="text-xs font-bold text-stone-400 uppercase">{t('todayEarnings')}</span>
-              <p className="text-3xl font-black text-emerald-700">₹{completedOrders.length > 0 ? 600 : 0}</p>
-              <span className="text-[10px] text-stone-400 block">100% payout to your account</span>
-            </div>
-            <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-md space-y-1">
-              <span className="text-xs font-bold text-stone-400 uppercase">{t('weeklyEarnings')}</span>
+              <span className="text-xs font-bold text-stone-400 uppercase">{t('earningsTitle')}</span>
               <p className="text-3xl font-black text-emerald-700">₹{totalEarned}</p>
-              <span className="text-[10px] text-stone-400 block">0% commission taken</span>
+              <span className="text-[10px] text-stone-400 block">Based on completed orders and the server-calculated Sakhi share.</span>
             </div>
             <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-md space-y-1">
               <span className="text-xs font-bold text-stone-400 uppercase">{t('completedOrders')}</span>

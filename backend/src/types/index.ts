@@ -4,16 +4,10 @@ export type TailorAvailability = 'available' | 'limited' | 'unavailable';
 
 export type FabricHandoverMethod = 'customer_drop' | 'delivery_pickup';
 
-export type OrderStatus =
-  | 'requested'
-  | 'accepted'
-  | 'fabric_received'
-  | 'cutting_started'
-  | 'stitching'
-  | 'quality_check'
-  | 'ready'
-  | 'completed'
-  | 'cancelled';
+export type { OrderStatus } from '../config/orderStateMachine.js';
+import type { OrderStatus } from '../config/orderStateMachine.js';
+
+export type OrderPaymentStatus = 'cash_pending' | 'online_pending' | 'online_processing' | 'advance_paid' | 'fully_paid' | 'cash_received';
 
 export interface User {
   id: string;
@@ -113,7 +107,7 @@ export interface Order {
   price: number;
   advancePaid: number;
   paymentMethod: 'cod' | 'upi' | 'partial_advance';
-  paymentStatus: 'pending' | 'advance_paid' | 'fully_paid';
+  paymentStatus: OrderPaymentStatus;
   status: OrderStatus;
   handoverMethod: FabricHandoverMethod;
   hasDeliveryAvailable: boolean;
@@ -202,7 +196,7 @@ export interface PaymentRecord {
   tailorId: string;
   amount: number;
   paymentMethod: 'cod' | 'upi' | 'partial_advance';
-  paymentStatus: 'pending' | 'advance_paid' | 'fully_paid';
+  paymentStatus: Extract<OrderPaymentStatus, 'advance_paid' | 'fully_paid'>;
   transactionId: string;
   timestamp: string;
   receiptUrl?: string;
