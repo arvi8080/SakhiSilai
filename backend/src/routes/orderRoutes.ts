@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { createHash, randomUUID } from 'crypto';
-import { z } from 'zod';
+import { ZodError, z } from 'zod';
 import { Order } from '../models/Order.js';
 import { Service } from '../models/Domain.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
@@ -48,13 +48,16 @@ const createOrderSchema = z.object({
   path: ['serviceId']
 });
 const quoteSchema = z.object({
-  serviceId: objectId.optional(),
-  sakhiId: objectId,
-  designId: z.string().trim().min(1).max(100).optional(),
-  pincode: z.string().regex(/^\d{6}$/),
-  quantity: z.number().int().min(1).max(100)
+  serviceId: z.string().regex(/^[a-f0-9]{24}$/i, 'Service ID must be a valid 24-character MongoDB ObjectId.').optional(),
+  sakhiId: z.string().regex(/^[a-f0-9]{24}$/i, 'Sakhi ID must be a valid 24-character MongoDB ObjectId.'),
+  designId: z.string().trim().min(1, 'Design ID cannot be empty.').max(100, 'Design ID must be at most 100 characters.').optional(),
+  pincode: z.string().regex(/^\d{6}$/, 'Pincode must be exactly six digits.'),
+  quantity: z.number()
+    .int('Quantity must be a whole number.')
+    .min(1, 'Quantity must be at least 1.')
+    .max(100, 'Quantity must not exceed 100.')
 }).strict().refine(input => Boolean(input.serviceId) || Boolean(input.designId), {
-  message: 'A service or a selected design is required to calculate the order price.',
+  message: 'Provide a serviceId, designId, or both to calculate the order price.',
   path: ['serviceId']
 });
 const transitionSchema = z.object({
@@ -143,10 +146,16 @@ async function calculateOrderPricing(input: {
   deliveryPincode: string;
   items: Array<z.infer<typeof orderItemSchema>>;
 }, session?: mongoose.ClientSession) {
-  const profileQuery = SakhiProfile.findOne({ _id: input.sakhiId, isApproved: true });
+  const profileQuery = SakhiProfile.findById(input.sakhiId);
   if (session) profileQuery.session(session);
   const profile = await profileQuery.lean();
-  if (!profile || !profile.servicePincodes?.includes(input.deliveryPincode)) {
+  if (!profile) {
+    throw new OrderPricingError('Sakhi profile was not found.', 404, 'SAKHI_NOT_FOUND');
+  }
+  if (!profile.isApproved) {
+    throw new OrderPricingError('This Sakhi is not approved to accept orders.', 409, 'SAKHI_UNAVAILABLE');
+  }
+  if (!profile.servicePincodes?.includes(input.deliveryPincode)) {
     throw new OrderPricingError('This Sakhi does not serve the order pincode.', 400, 'SAKHI_PINCODE_MISMATCH');
   }
   if (profile.availability === 'unavailable') {
@@ -161,7 +170,7 @@ async function calculateOrderPricing(input: {
   if (session) sakhiUserQuery.session(session);
   const sakhiUser = await sakhiUserQuery.lean();
   if (!sakhiUser) {
-    throw new OrderPricingError('Sakhi is unavailable.', 400, 'SAKHI_UNAVAILABLE');
+    throw new OrderPricingError('This Sakhi account is inactive or unavailable.', 409, 'SAKHI_UNAVAILABLE');
   }
   const currentWeekStart = getWeekStart().getTime();
   const profileWeekStart = profile.reservationWeekStart
@@ -366,7 +375,24 @@ async function transitionOwned(req: any, res: any, target: OrderStatus, note?: s
 const quoteRateLimit = rateLimit(60, 60_000);
 
 orderRouter.post('/quote', quoteRateLimit, requireRole('customer'), asyncHandler(async (req, res) => {
-  const input = quoteSchema.parse(req.body);
+  let input: z.infer<typeof quoteSchema>;
+  try {
+    input = quoteSchema.parse(req.body);
+  } catch (error) {
+    if (!(error instanceof ZodError)) throw error;
+    const issues = error.issues.map(issue => ({
+      field: issue.path.length ? issue.path.join('.') : 'request',
+      code: issue.code,
+      message: issue.message
+    }));
+    res.status(400).json({
+      success: false,
+      message: issues.map(issue => `${issue.field}: ${issue.message}`).join(' '),
+      code: 'VALIDATION_ERROR',
+      details: { issues }
+    });
+    return;
+  }
   try {
     const pricing = await calculateOrderPricing({
       serviceId: input.serviceId,

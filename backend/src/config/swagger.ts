@@ -597,19 +597,33 @@ const options: swaggerJsdoc.Options = {
         }
       },
       '/api/v1/orders/quote': {
-        get: {
+        post: {
           summary: 'Calculate the current server-side order price',
           tags: ['Orders'],
-          parameters: [
-            { name: 'sakhiId', in: 'query', required: true, schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } },
-            { name: 'deliveryPincode', in: 'query', required: true, schema: { type: 'string', pattern: '^\\d{6}$' } },
-            { name: 'serviceId', in: 'query', schema: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } },
-            { name: 'designId', in: 'query', schema: { type: 'string', example: 'd_a6effa95-2f31-4412-a47b-337b9f0426c7' } },
-            { name: 'quantity', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 1 } }
-          ],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['sakhiId', 'pincode', 'quantity'],
+                  properties: {
+                    sakhiId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' },
+                    pincode: { type: 'string', pattern: '^\\d{6}$' },
+                    serviceId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' },
+                    designId: { type: 'string', minLength: 1, maxLength: 100 },
+                    quantity: { type: 'integer', minimum: 1, maximum: 100 }
+                  },
+                  anyOf: [{ required: ['serviceId'] }, { required: ['designId'] }]
+                }
+              }
+            }
+          },
           responses: {
             '200': { description: 'Current service rate and saved design price; when a design is selected its final saved price replaces, rather than adds to, the service rate' },
             '400': { description: 'Service, design, rate, service-design link, or pincode is unavailable or invalid' },
+            '409': { description: 'Sakhi is unavailable or weekly capacity has been reached' },
             '401': { description: 'Authentication required' },
             '403': { description: 'Customer role required' }
           }

@@ -1380,6 +1380,84 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     });
   });
 
+  test('order quote validates request shape and eligibility with structured errors', async () => {
+    const validQuote = {
+      sakhiId: String(approvedProfile._id),
+      serviceId: String(service._id),
+      pincode: '226301',
+      quantity: 1
+    };
+    const ordersBefore = await Order.countDocuments();
+    const profileBefore = await SakhiProfile.findById(approvedProfile._id).lean();
+
+    expect((await request(app).post('/api/v1/orders/quote').send(validQuote)).status).toBe(401);
+    expect((await request(app).post('/api/v1/orders/quote').set(auth(sakhiToken)).send(validQuote)).status).toBe(403);
+
+    const quote = await request(app).post('/api/v1/orders/quote')
+      .set(auth(customerAToken))
+      .send(validQuote);
+    expect(quote.status).toBe(200);
+    expect(quote.body).toMatchObject({
+      success: true,
+      data: { unitPrice: 300, quantity: 1, total: 300 }
+    });
+
+    const invalidPayloads = [
+      { payload: { ...validQuote, sakhiId: 't_sunita' }, field: 'sakhiId', message: /24-character MongoDB ObjectId/ },
+      { payload: { ...validQuote, pincode: '12345' }, field: 'pincode', message: /six digits/ },
+      { payload: { ...validQuote, quantity: 1.5 }, field: 'quantity', message: /whole number/ },
+      { payload: { ...validQuote, quantity: 101 }, field: 'quantity', message: /must not exceed 100/ },
+      {
+        payload: { sakhiId: validQuote.sakhiId, pincode: validQuote.pincode, quantity: 1 },
+        field: 'serviceId',
+        message: /serviceId, designId/
+      },
+      { payload: { ...validQuote, total: 300 }, field: 'request', message: /Unrecognized key/ }
+    ];
+    for (const { payload, field, message } of invalidPayloads) {
+      const response = await request(app).post('/api/v1/orders/quote')
+        .set(auth(customerAToken))
+        .send(payload);
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({
+        success: false,
+        code: 'VALIDATION_ERROR'
+      });
+      expect(response.body.message).toEqual(expect.any(String));
+      expect(response.body.details.issues.length).toBeGreaterThan(0);
+      expect(response.body.details.issues[0]).toMatchObject({
+        field: expect.any(String),
+        code: expect.any(String),
+        message: expect.any(String)
+      });
+      expect(response.body.details.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ field, message: expect.stringMatching(message) })
+      ]));
+    }
+
+    const foreignDesign = await TailorDesign.create({
+      id: 'd_foreign_quote_design',
+      tailorId: String(anotherProfile._id),
+      serviceId: service._id,
+      tailorName: anotherSakhi.name,
+      categoryId: 'custom',
+      categoryName: 'Custom Design',
+      title: 'Foreign design',
+      image: 'https://example.com/foreign-design.jpg',
+      price: 450,
+      estDays: 2,
+      isAvailable: true
+    });
+    const foreignDesignQuote = await request(app).post('/api/v1/orders/quote')
+      .set(auth(customerAToken))
+      .send({ ...validQuote, designId: foreignDesign.id });
+    expect(foreignDesignQuote.status).toBe(400);
+    expect(foreignDesignQuote.body.code).toBe('DESIGN_UNAVAILABLE');
+    expect(await Order.countDocuments()).toBe(ordersBefore);
+    const profileAfter = await SakhiProfile.findById(approvedProfile._id).lean();
+    expect(profileAfter?.reservedCount).toBe(profileBefore?.reservedCount);
+  });
+
   test('approved Sakhis can add, edit and deactivate only their own active service rates', async () => {
     const updated = await request(app).put('/api/v1/sakhis/me/prices')
       .set(auth(sakhiToken))
@@ -1701,8 +1779,8 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       pincode: '226301',
       quantity: 1
     });
-    expect(invalidQuote.status).toBeGreaterThanOrEqual(400);
-    expect(invalidQuote.status).toBeLessThan(500);
+    expect(invalidQuote.status).toBe(409);
+    expect(invalidQuote.body.code).toBe('SAKHI_UNAVAILABLE');
 
     await User.updateOne({ _id: sakhi._id }, { $set: { isBlocked: true } });
     const blockedOrder = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
@@ -1715,14 +1793,15 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       deadline: new Date(Date.now() + 86400000).toISOString(),
       deliveryAddress: 'Test address'
     });
-    expect(blockedOrder.status).toBe(400);
+    expect(blockedOrder.status).toBe(409);
     const blockedQuote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
       serviceId: String(service._id),
       sakhiId: String(approvedProfile._id),
       pincode: '226301',
       quantity: 1
     });
-    expect(blockedQuote.status).toBe(400);
+    expect(blockedQuote.status).toBe(409);
+    expect(blockedQuote.body.code).toBe('SAKHI_UNAVAILABLE');
     await User.updateOne({ _id: sakhi._id }, { $set: { isBlocked: false } });
 
     const wrongPincodeOrder = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
@@ -1743,6 +1822,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       quantity: 1
     });
     expect(wrongPincodeQuote.status).toBe(400);
+    expect(wrongPincodeQuote.body.code).toBe('SAKHI_PINCODE_MISMATCH');
   });
 
   test('pricing model: last capacity slot is race-safe', async () => {

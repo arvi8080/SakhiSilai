@@ -28,7 +28,33 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   clearAccessToken();
+});
+
+describe('API URL selection', () => {
+  it('uses the local backend for a localhost frontend even when a remote URL is configured', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://sakhisilai.onrender.com/api/v1');
+    vi.stubGlobal('window', { location: { hostname: 'localhost' } });
+    vi.resetModules();
+    const localApi = await import('./api');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(localApi.API_BASE_URL).toBe('http://localhost:5000/api/v1');
+    await expect(localApi.checkBackendHealth()).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith('http://localhost:5000/health');
+  });
+
+  it('keeps the configured API URL for a deployed frontend', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://sakhisilai.onrender.com/api/v1');
+    vi.stubGlobal('window', { location: { hostname: 'sakhisilai.vercel.app' } });
+    vi.resetModules();
+
+    const deployedApi = await import('./api');
+
+    expect(deployedApi.API_BASE_URL).toBe('https://sakhisilai.onrender.com/api/v1');
+  });
 });
 
 describe('Phase 4 frontend foundation', () => {
