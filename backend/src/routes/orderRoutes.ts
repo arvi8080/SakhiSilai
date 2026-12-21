@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { Order } from '../models/Order.js';
 import { Service } from '../models/Domain.js';
@@ -71,6 +71,8 @@ function safeRole(role: string): OrderRole {
 
 async function visibleOrder(order: any, role: string) {
   const value = typeof order?.toObject === 'function' ? order.toObject() : JSON.parse(JSON.stringify(order));
+  delete value.idempotencyKey;
+  delete value.idempotencyFingerprint;
   value.status = normalizeOrderStatus(String(value.status ?? '')) ?? value.status;
   value.paymentStatus ??= value.paymentMethod === 'upi' || value.paymentMethod === 'partial_advance'
     ? 'online_pending'
@@ -105,6 +107,9 @@ async function visibleOrder(order: any, role: string) {
     delete value.commissionPercent;
     delete value.commissionAmount;
     delete value.advancePaid;
+    if (!['accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered', 'completed'].includes(value.status)) {
+      delete value.deliveryAddress;
+    }
   }
   return value;
 }
@@ -119,6 +124,12 @@ class OrderPricingError extends Error {
   }
 }
 
+class OrderCapacityError extends Error {}
+
+function fingerprintOrderRequest(input: z.infer<typeof createOrderSchema>): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+}
+
 function getWeekStart() {
   const weekStart = new Date();
   weekStart.setUTCHours(0, 0, 0, 0);
@@ -131,17 +142,24 @@ async function calculateOrderPricing(input: {
   sakhiId: string;
   deliveryPincode: string;
   items: Array<z.infer<typeof orderItemSchema>>;
-}) {
-  const profile = await SakhiProfile.findOne({ _id: input.sakhiId, isApproved: true }).lean();
+}, session?: mongoose.ClientSession) {
+  const profileQuery = SakhiProfile.findOne({ _id: input.sakhiId, isApproved: true });
+  if (session) profileQuery.session(session);
+  const profile = await profileQuery.lean();
   if (!profile || !profile.servicePincodes?.includes(input.deliveryPincode)) {
     throw new OrderPricingError('This Sakhi does not serve the order pincode.', 400, 'SAKHI_PINCODE_MISMATCH');
   }
-  const sakhiUser = await User.findOne({
+  if (profile.availability === 'unavailable') {
+    throw new OrderPricingError('This Sakhi is unavailable for new orders.', 409, 'SAKHI_UNAVAILABLE');
+  }
+  const sakhiUserQuery = User.findOne({
     _id: profile.user,
     role: 'sakhi',
     isActive: true,
     isBlocked: { $ne: true }
-  }).lean();
+  });
+  if (session) sakhiUserQuery.session(session);
+  const sakhiUser = await sakhiUserQuery.lean();
   if (!sakhiUser) {
     throw new OrderPricingError('Sakhi is unavailable.', 400, 'SAKHI_UNAVAILABLE');
   }
@@ -155,14 +173,17 @@ async function calculateOrderPricing(input: {
   }
 
   const designIds = input.items.flatMap(item => item.designId ? [item.designId] : []);
-  const designs = designIds.length
-    ? await TailorDesign.find({
+  let designs: Array<{ id: string; serviceId?: string; categoryId: string; price: number; estDays?: number }> = [];
+  if (designIds.length) {
+    const designsQuery = TailorDesign.find({
       id: { $in: designIds },
       tailorId: String(profile._id),
       isAvailable: true
-    }).lean()
-    : [];
-  const designsById = new Map(designs.map(design => [design.id, design]));
+    });
+    if (session) designsQuery.session(session);
+    designs = await designsQuery.lean();
+  }
+  const designsById = new Map<string, (typeof designs)[number]>(designs.map(design => [design.id, design]));
   if (designsById.size !== new Set(designIds).size) {
     throw new OrderPricingError('A selected design is unavailable for this tailor.', 400, 'DESIGN_UNAVAILABLE');
   }
@@ -176,9 +197,9 @@ async function calculateOrderPricing(input: {
     throw new OrderPricingError('The selected service does not match this design.', 400, 'DESIGN_SERVICE_MISMATCH');
   }
   const serviceId = input.serviceId || linkedServiceIds[0];
-  const service = serviceId
-    ? await Service.findOne({ _id: serviceId, isActive: true }).lean()
-    : null;
+  const serviceQuery = serviceId ? Service.findOne({ _id: serviceId, isActive: true }) : null;
+  if (session && serviceQuery) serviceQuery.session(session);
+  const service = serviceQuery ? await serviceQuery.lean() : null;
   if (serviceId && !service) {
     throw new OrderPricingError('Service not found or inactive.', 404, 'SERVICE_NOT_FOUND');
   }
@@ -194,11 +215,13 @@ async function calculateOrderPricing(input: {
     if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || min > max) {
       throw new OrderPricingError('This service does not have a valid price range.', 400, 'PRICE_UNAVAILABLE');
     }
-    sakhiPrice = await SakhiServicePrice.findOne({
+    const sakhiPriceQuery = SakhiServicePrice.findOne({
       sakhi: profile.user,
       service: service._id,
       isActive: true
-    }).lean();
+    });
+    if (session) sakhiPriceQuery.session(session);
+    sakhiPrice = await sakhiPriceQuery.lean();
     stitchingRate = Number(sakhiPrice?.price);
     if (!Number.isFinite(stitchingRate) || stitchingRate <= 0) {
       throw new OrderPricingError('This Sakhi has no valid active price for the selected service.', 400, 'PRICE_UNAVAILABLE');
@@ -261,7 +284,7 @@ async function calculateOrderPricing(input: {
 
 async function transitionOwned(req: any, res: any, target: OrderStatus, note?: string) {
   const auth = (req as AuthenticatedRequest).auth!;
-  const order = await Order.findById(req.params.id);
+  const order = await Order.findById(req.params.id).select('+deliveryAddress');
   if (!order) {
     res.status(404).json({ success: false, message: 'Order not found.', code: 'NOT_FOUND' });
     return;
@@ -287,24 +310,44 @@ async function transitionOwned(req: any, res: any, target: OrderStatus, note?: s
     res.status(409).json({ success: false, message: 'This status transition is not allowed.', code: 'INVALID_TRANSITION' });
     return;
   }
-  const update: Record<string, unknown> = {
-    $set: target === 'requested' && currentStatus === 'assigned'
-      ? { status: 'requested', sakhi: null }
-      : { status: target },
-    $push: {
-      statusHistory: {
-        status: target,
-        changedBy: new mongoose.Types.ObjectId(auth.userId),
-        at: new Date(),
-        note
+  const session = await mongoose.startSession();
+  let updated: InstanceType<typeof Order> | null = null;
+  try {
+    await session.withTransaction(async () => {
+      const releasedSakhi = target === 'cancelled' || (target === 'requested' && currentStatus === 'assigned')
+        ? order.sakhi
+        : null;
+      const set = target === 'requested' && currentStatus === 'assigned'
+        ? { status: 'requested', sakhi: null }
+        : { status: target };
+      updated = await Order.findOneAndUpdate(
+        { _id: order._id, status: order.status },
+        {
+          $set: set,
+          $push: {
+            statusHistory: {
+              status: target,
+              changedBy: new mongoose.Types.ObjectId(auth.userId),
+              at: new Date(),
+              note
+            }
+          }
+        },
+        { returnDocument: 'after', session }
+      );
+      if (!updated) return;
+      if (releasedSakhi) {
+        const weekStart = getWeekStart();
+        await SakhiProfile.updateOne(
+          { _id: releasedSakhi, reservationWeekStart: weekStart, reservedCount: { $gt: 0 } },
+          { $inc: { reservedCount: -1 } },
+          { session }
+        );
       }
-    }
-  };
-  const updated = await Order.findOneAndUpdate(
-    { _id: order._id, status: order.status },
-    update,
-    { new: true }
-  );
+    });
+  } finally {
+    await session.endSession();
+  }
   if (!updated) {
     res.status(409).json({ success: false, message: 'This status transition is not allowed.', code: 'INVALID_TRANSITION' });
     return;
@@ -315,7 +358,7 @@ async function transitionOwned(req: any, res: any, target: OrderStatus, note?: s
     entity: 'Order',
     entityId: String(order._id),
     ip: req.ip,
-    meta: { from: order.statusHistory.length > 1 ? order.statusHistory.at(-2)?.status : undefined, to: target }
+    meta: { from: currentStatus, to: target }
   });
   res.json({ success: true, data: await visibleOrder(updated, auth.role) });
 }
@@ -353,84 +396,152 @@ orderRouter.post('/quote', quoteRateLimit, requireRole('customer'), asyncHandler
 orderRouter.post('/', requireRole('customer'), asyncHandler(async (req, res) => {
   const input = createOrderSchema.parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
-  let pricing: Awaited<ReturnType<typeof calculateOrderPricing>>;
+  const idempotencyKey = req.get('Idempotency-Key');
+  if (idempotencyKey !== undefined && !/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) {
+    res.status(400).json({ success: false, message: 'Idempotency key is invalid.', code: 'INVALID_IDEMPOTENCY_KEY' });
+    return;
+  }
+  const idempotencyFingerprint = fingerprintOrderRequest(input);
+  if (idempotencyKey) {
+    const existing = await Order.findOne({ customer: auth.userId, idempotencyKey })
+      .select('+idempotencyFingerprint +deliveryAddress')
+      .lean();
+    if (existing) {
+      if (existing.idempotencyFingerprint !== idempotencyFingerprint) {
+        res.status(409).json({ success: false, message: 'This idempotency key was already used for a different order.', code: 'IDEMPOTENCY_KEY_CONFLICT' });
+        return;
+      }
+      res.status(200).json({ success: true, replayed: true, data: await visibleOrder(existing, auth.role) });
+      return;
+    }
+  }
+
+  const session = await mongoose.startSession();
+  let order: InstanceType<typeof Order> | undefined;
+  let replayedOrder: Record<string, unknown> | undefined;
+  let totalAmount = 0;
   try {
-    pricing = await calculateOrderPricing(input);
+    await session.withTransaction(async () => {
+      if (idempotencyKey) {
+        const existing = await Order.findOne({ customer: auth.userId, idempotencyKey })
+          .select('+idempotencyFingerprint +deliveryAddress')
+          .session(session)
+          .lean();
+        if (existing) {
+          if (existing.idempotencyFingerprint !== idempotencyFingerprint) {
+            throw Object.assign(new Error('This idempotency key was already used for a different order.'), { statusCode: 409, code: 'IDEMPOTENCY_KEY_CONFLICT' });
+          }
+          replayedOrder = existing as unknown as Record<string, unknown>;
+          return;
+        }
+      }
+
+      const pricing = await calculateOrderPricing(input, session);
+      const weekStart = getWeekStart();
+      const capacityFilter = {
+        _id: pricing.profile._id,
+        availability: { $ne: 'unavailable' },
+        $expr: {
+          $or: [
+            { $ne: ['$reservationWeekStart', weekStart] },
+            { $lt: [{ $ifNull: ['$reservedCount', 0] }, { $ifNull: ['$capacityPerWeek', 0] }] }
+          ]
+        }
+      };
+      const reserved = await SakhiProfile.findOneAndUpdate(
+        capacityFilter,
+        [
+          { $set: {
+            reservationWeekStart: weekStart,
+            reservedCount: {
+              $cond: [
+                { $ne: ['$reservationWeekStart', weekStart] },
+                1,
+                { $add: [{ $ifNull: ['$reservedCount', 0] }, 1] }
+              ]
+            }
+          } }
+        ],
+        { returnDocument: 'after', updatePipeline: true, session }
+      );
+      if (!reserved) throw new OrderCapacityError('Sakhi has reached weekly capacity.');
+      const now = new Date();
+      totalAmount = pricing.totalAmount;
+      [order] = await Order.create([{
+        orderNumber: `SK-${new Date().getFullYear()}-${randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`,
+        customer: auth.userId,
+        ...(idempotencyKey ? { idempotencyKey, idempotencyFingerprint } : {}),
+        sakhi: pricing.profile._id,
+        service: pricing.service?._id ?? null,
+        deliveryPincode: input.deliveryPincode,
+        unitPrice: pricing.unitPrice,
+        deliveryFee: pricing.deliveryFee ?? 0,
+        estimatedDays: pricing.estimatedDays,
+        designAdjustment: 0,
+        pricingSource: pricing.items.some(item => Boolean(item.designId)) ? 'sakhi-design-price' : 'sakhi-service-price',
+        sakhiServicePrice: pricing.sakhiPrice?._id,
+        items: pricing.items,
+        measurements: input.measurements,
+        fabricProvidedBy: input.fabricProvidedBy,
+        referenceImages: input.referenceImages,
+        deadline: new Date(input.deadline),
+        status: 'assigned',
+        paymentMethod: 'cod',
+        paymentStatus: 'cash_pending',
+        statusHistory: [
+          { status: 'requested', changedBy: auth.userId, at: now, note: 'Order placed' },
+          { status: 'assigned', changedBy: auth.userId, at: now, note: 'Assigned to selected Sakhi' }
+        ],
+        totalAmount: pricing.totalAmount,
+        advancePaid: 0,
+        commissionPercent: pricing.commissionPercent,
+        commissionAmount: pricing.commissionAmount,
+        sakhiAmount: pricing.sakhiAmount,
+        deliveryAddress: input.deliveryAddress,
+        notes: input.notes
+      }], { session });
+    });
   } catch (error) {
     if (error instanceof OrderPricingError) {
       res.status(error.status).json({ success: false, message: error.message, code: error.code });
       return;
     }
+    if (error instanceof OrderCapacityError) {
+      res.status(409).json({ success: false, message: error.message, code: 'SAKHI_CAPACITY_FULL' });
+      return;
+    }
+    if ((error as { code?: number }).code === 11000 && idempotencyKey) {
+      const existing = await Order.findOne({ customer: auth.userId, idempotencyKey })
+        .select('+idempotencyFingerprint +deliveryAddress')
+        .lean();
+      if (existing && existing.idempotencyFingerprint === idempotencyFingerprint) {
+        res.status(200).json({ success: true, replayed: true, data: await visibleOrder(existing, auth.role) });
+        return;
+      }
+      if (existing) {
+        res.status(409).json({ success: false, message: 'This idempotency key was already used for a different order.', code: 'IDEMPOTENCY_KEY_CONFLICT' });
+        return;
+      }
+    }
+    if ((error as { statusCode?: number }).statusCode) {
+      res.status((error as { statusCode: number }).statusCode).json({
+        success: false,
+        message: (error as Error).message,
+        code: (error as { code?: string }).code
+      });
+      return;
+    }
     throw error;
+  } finally {
+    await session.endSession();
   }
 
-  const { profile } = pricing;
-  const weekStart = getWeekStart();
-  const capacityFilter: any = {
-    _id: profile._id,
-    $expr: {
-      $or: [
-        { $ne: ['$reservationWeekStart', weekStart] },
-        { $lt: [{ $ifNull: ['$reservedCount', 0] }, { $ifNull: ['$capacityPerWeek', 0] }] }
-      ]
-    }
-  };
-  const reserved = await SakhiProfile.findOneAndUpdate(
-    capacityFilter,
-    [
-      { $set: {
-        reservationWeekStart: weekStart,
-        reservedCount: {
-          $cond: [
-            { $ne: ['$reservationWeekStart', weekStart] },
-            1,
-            { $add: [{ $ifNull: ['$reservedCount', 0] }, 1] }
-          ]
-        }
-      } }
-    ],
-    { new: true, updatePipeline: true }
-  );
-  if (!reserved) {
-    res.status(409).json({ success: false, message: 'Sakhi has reached weekly capacity.', code: 'SAKHI_CAPACITY_FULL' });
+  if (replayedOrder) {
+    res.status(200).json({ success: true, replayed: true, data: await visibleOrder(replayedOrder, auth.role) });
     return;
   }
-  const now = new Date();
-
-  const order = await Order.create({
-    orderNumber: `SK-${new Date().getFullYear()}-${randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`,
-    customer: auth.userId,
-    sakhi: profile._id,
-    service: pricing.service?._id ?? null,
-    deliveryPincode: input.deliveryPincode,
-    unitPrice: pricing.unitPrice,
-    deliveryFee: pricing.deliveryFee ?? 0,
-    estimatedDays: pricing.estimatedDays,
-    designAdjustment: 0,
-    pricingSource: pricing.items.some(item => Boolean(item.designId)) ? 'sakhi-design-price' : 'sakhi-service-price',
-    sakhiServicePrice: pricing.sakhiPrice?._id,
-    items: pricing.items,
-    measurements: input.measurements,
-    fabricProvidedBy: input.fabricProvidedBy,
-    referenceImages: input.referenceImages,
-    deadline: new Date(input.deadline),
-    status: 'assigned',
-    paymentMethod: 'cod',
-    paymentStatus: 'cash_pending',
-    statusHistory: [
-      { status: 'requested', changedBy: auth.userId, at: now, note: 'Order placed' },
-      { status: 'assigned', changedBy: auth.userId, at: now, note: 'Assigned to selected Sakhi' }
-    ],
-    totalAmount: pricing.totalAmount,
-    advancePaid: 0,
-    commissionPercent: pricing.commissionPercent,
-    commissionAmount: pricing.commissionAmount,
-    sakhiAmount: pricing.sakhiAmount,
-    deliveryAddress: input.deliveryAddress,
-    notes: input.notes
-  });
-
-  await writeAudit({ actor: auth.userId, action: 'order.create', entity: 'Order', entityId: String(order._id), ip: req.ip, meta: { serviceId: input.serviceId ?? null, totalAmount: pricing.totalAmount } });
+  if (!order) throw new Error('Order transaction completed without returning an order.');
+  await writeAudit({ actor: auth.userId, action: 'order.create', entity: 'Order', entityId: String(order._id), ip: req.ip, meta: { serviceId: input.serviceId ?? null, totalAmount } });
   res.status(201).json({ success: true, data: await visibleOrder(order, auth.role) });
 }));
 
@@ -452,7 +563,7 @@ orderRouter.get('/', asyncHandler(async (req, res) => {
   }
 
   const [items, total] = await Promise.all([
-    Order.find(filter).populate('service', 'name basePrice category estimatedDays').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    Order.find(filter).select('+deliveryAddress').populate('service', 'name basePrice category estimatedDays').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     Order.countDocuments(filter)
   ]);
   res.json({ success: true, data: await Promise.all(items.map(item => visibleOrder(item, auth.role))), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
@@ -472,7 +583,7 @@ orderRouter.get('/offered', requireRole('sakhi', 'tailor'), asyncHandler(async (
 }));
 
 orderRouter.get('/:id', asyncHandler(async (req, res) => {
-  const order = await Order.findById(req.params.id).populate('service', 'name basePrice category estimatedDays');
+  const order = await Order.findById(req.params.id).select('+deliveryAddress').populate('service', 'name basePrice category estimatedDays');
   if (!order) {
     res.status(404).json({ success: false, message: 'Order not found.', code: 'NOT_FOUND' });
     return;
@@ -496,26 +607,7 @@ orderRouter.get('/:id', asyncHandler(async (req, res) => {
 
 orderRouter.patch('/:id/cancel', requireRole('customer', 'admin'), asyncHandler(async (req, res) => {
   const input = z.object({ note: z.string().trim().max(1000).optional() }).parse(req.body);
-  const auth = (req as AuthenticatedRequest).auth!;
-  const order = await Order.findById(req.params.id);
-  if (!order) {
-    res.status(404).json({ success: false, message: 'Order not found.', code: 'NOT_FOUND' });
-    return;
-  }
-  if (auth.role === 'customer' && String(order.customer) !== auth.userId) {
-    res.status(403).json({ success: false, message: 'Forbidden.', code: 'FORBIDDEN' });
-    return;
-  }
-  const currentStatus = normalizeOrderStatus(String(order.status));
-  if (!currentStatus || !canTransition(currentStatus, 'cancelled', safeRole(auth.role))) {
-    res.status(409).json({ success: false, message: 'This status transition is not allowed.', code: 'INVALID_TRANSITION' });
-    return;
-  }
-  order.status = 'cancelled';
-  order.statusHistory.push({ status: 'cancelled', changedBy: new mongoose.Types.ObjectId(auth.userId), at: new Date(), note: input.note } as any);
-  await order.save();
-  await writeAudit({ actor: auth.userId, action: 'order.cancel', entity: 'Order', entityId: String(order._id), ip: req.ip });
-  res.json({ success: true, data: await visibleOrder(order, auth.role) });
+  await transitionOwned(req, res, 'cancelled', input.note);
 }));
 
 orderRouter.patch('/:id/assign', requireRole('admin'), asyncHandler(async (req, res) => {
@@ -525,26 +617,65 @@ orderRouter.patch('/:id/assign', requireRole('admin'), asyncHandler(async (req, 
   try {
     let updated: any;
     await session.withTransaction(async () => {
-      const order = await Order.findById(req.params.id).session(session);
-      const profile = await SakhiProfile.findById(input.sakhiId).session(session);
+      const order = await Order.findById(req.params.id).select('+deliveryAddress').session(session);
       if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404, code: 'NOT_FOUND' });
-      if (!profile || !profile.isApproved) throw Object.assign(new Error('Sakhi is unavailable'), { statusCode: 400, code: 'SAKHI_UNAVAILABLE' });
-      const sakhiUser = await User.findById(profile.user).session(session).select('isBlocked isActive').lean();
-      if (!sakhiUser || sakhiUser.isBlocked || !sakhiUser.isActive) {
-        throw Object.assign(new Error('Sakhi is unavailable'), { statusCode: 400, code: 'SAKHI_UNAVAILABLE' });
-      }
       const currentStatus = normalizeOrderStatus(String(order.status));
       if (!currentStatus || !canTransition(currentStatus, 'assigned', 'admin')) throw Object.assign(new Error('This status transition is not allowed'), { statusCode: 409, code: 'INVALID_TRANSITION' });
-      order.sakhi = profile._id;
+      const pricing = await calculateOrderPricing({
+        serviceId: order.service ? String(order.service) : undefined,
+        sakhiId: input.sakhiId,
+        deliveryPincode: String(order.deliveryPincode ?? ''),
+        items: (order.items as Array<{ quantity: number; designId?: string }>).map(item => ({
+          quantity: item.quantity,
+          ...(item.designId ? { designId: item.designId } : {})
+        }))
+      }, session);
+      const snapshotItems = order.items as Array<{ quantity: number; unitPrice?: number }>;
+      if (
+        pricing.totalAmount !== Number(order.totalAmount)
+        || pricing.items.length !== snapshotItems.length
+        || pricing.items.some((item, index) => Number(item.unitPrice) !== Number(snapshotItems[index].unitPrice))
+      ) {
+        throw Object.assign(new Error('The selected Sakhi pricing does not match the customer-approved order quote.'), { statusCode: 409, code: 'ORDER_PRICE_MISMATCH' });
+      }
+      const weekStart = getWeekStart();
+      const reserved = await SakhiProfile.findOneAndUpdate(
+        {
+          _id: pricing.profile._id,
+          availability: { $ne: 'unavailable' },
+          $expr: {
+            $or: [
+              { $ne: ['$reservationWeekStart', weekStart] },
+              { $lt: [{ $ifNull: ['$reservedCount', 0] }, { $ifNull: ['$capacityPerWeek', 0] }] }
+            ]
+          }
+        },
+        [
+          { $set: {
+            reservationWeekStart: weekStart,
+            reservedCount: {
+              $cond: [
+                { $ne: ['$reservationWeekStart', weekStart] },
+                1,
+                { $add: [{ $ifNull: ['$reservedCount', 0] }, 1] }
+              ]
+            }
+          } }
+        ],
+        { returnDocument: 'after', updatePipeline: true, session }
+      );
+      if (!reserved) throw Object.assign(new Error('Sakhi has reached weekly capacity.'), { statusCode: 409, code: 'SAKHI_CAPACITY_FULL' });
+      order.sakhi = pricing.profile._id;
       order.status = 'assigned';
       order.statusHistory.push({ status: 'assigned', changedBy: new mongoose.Types.ObjectId(auth.userId), at: new Date(), note: input.note } as any);
       updated = await order.save({ session });
     });
     await writeAudit({ actor: auth.userId, action: 'order.assign', entity: 'Order', entityId: req.params.id, ip: req.ip, meta: { sakhiId: input.sakhiId } });
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: await visibleOrder(updated, auth.role) });
   } catch (error: any) {
-    if (!error.statusCode) process.stderr.write(JSON.stringify({ event: 'order_assign_failed', message: error.message, code: error.code }) + '\n');
-    res.status(error.statusCode || 500).json({ success: false, message: error.statusCode ? error.message : 'Internal server error', code: error.code || 'INTERNAL_ERROR' });
+    const statusCode = error.statusCode || error.status || 500;
+    if (statusCode === 500) process.stderr.write(JSON.stringify({ event: 'order_assign_failed', message: error.message, code: error.code }) + '\n');
+    res.status(statusCode).json({ success: false, message: statusCode === 500 ? 'Internal server error' : error.message, code: error.code || 'INTERNAL_ERROR' });
   } finally {
     await session.endSession();
   }
@@ -566,18 +697,38 @@ orderRouter.patch('/:id/cash-payment', requireRole('sakhi', 'tailor'), asyncHand
     return;
   }
 
+  const eligibleOrder = await Order.findOne({
+    _id: req.params.id,
+    sakhi: profile._id,
+    status: { $in: ['delivered', 'completed'] },
+    paymentMethod: { $in: ['cod', 'partial_advance', null] },
+    paymentStatus: { $in: ['cash_pending', 'advance_paid', null] }
+  }).select('totalAmount advancePaid paymentMethod paymentStatus');
+  if (!eligibleOrder) {
+    res.status(409).json({
+      success: false,
+      message: 'Cash can be confirmed only once after this order is handed over.',
+      code: 'CASH_CONFIRMATION_NOT_ALLOWED'
+    });
+    return;
+  }
+  const remainingCash = Math.max(
+    0,
+    Math.round((Number(eligibleOrder.totalAmount) - Number(eligibleOrder.advancePaid || 0)) * 100) / 100
+  );
   const order = await Order.findOneAndUpdate(
     {
       _id: req.params.id,
       sakhi: profile._id,
       status: { $in: ['delivered', 'completed'] },
-      paymentMethod: { $in: ['cod', null] },
-      paymentStatus: { $in: ['cash_pending', null] }
+      paymentMethod: eligibleOrder.paymentMethod ?? null,
+      paymentStatus: eligibleOrder.paymentStatus ?? null
     },
     {
       $set: {
-        paymentMethod: 'cod',
+        paymentMethod: eligibleOrder.paymentMethod || 'cod',
         paymentStatus: 'cash_received',
+        cashReceivedAmount: remainingCash,
         cashReceivedAt: new Date(),
         cashReceivedBy: auth.userId
       }

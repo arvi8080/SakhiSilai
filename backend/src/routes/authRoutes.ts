@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { randomBytes, createHash } from 'crypto';
+import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { User } from '../models/User.js';
@@ -13,11 +14,22 @@ import { requireFirebaseToken, type FirebaseAuthenticatedRequest } from '../midd
 import { rateLimit } from '../middleware/rateLimit.js';
 
 export const authRouter = Router();
+const passwordResetRequestRateLimit = rateLimit(10, 15 * 60_000);
+const passwordResetConfirmRateLimit = rateLimit(10, 60 * 60_000);
 
 const phoneSchema = z.string().regex(/^\+?[0-9]{10,15}$/);
 const requestOtpSchema = z.object({
   phone: phoneSchema,
   purpose: z.enum(['login', 'verify']).default('login')
+}).strict();
+const passwordResetRequestSchema = z.object({
+  phone: phoneSchema
+}).strict();
+const passwordResetConfirmSchema = z.object({
+  requestId: z.string().regex(/^[a-f0-9]{24}$/i),
+  phone: phoneSchema,
+  code: z.string().regex(/^[0-9]{6}$/),
+  newPassword: z.string().min(12).max(128)
 }).strict();
 const verifyOtpSchema = z.object({
   requestId: z.string().regex(/^[a-f0-9]{24}$/i),
@@ -67,6 +79,17 @@ export function firebasePhoneVariants(phone: string): string[] | null {
   if (!/^\+91[6-9]\d{9}$/.test(phone)) return null;
   const localNumber = phone.slice(3);
   return [phone, `91${localNumber}`, localNumber];
+}
+
+function normalizePasswordResetPhone(phone: string): string {
+  if (/^[6-9]\d{9}$/.test(phone)) return `+91${phone}`;
+  if (/^91[6-9]\d{9}$/.test(phone)) return `+${phone}`;
+  return phone;
+}
+
+function passwordResetPhoneVariants(phone: string): string[] {
+  const normalized = normalizePasswordResetPhone(phone);
+  return firebasePhoneVariants(normalized) || [normalized];
 }
 
 export function verifiedFirebasePhone(firebaseUser?: FirebaseAuthenticatedRequest['firebaseUser']): string | null {
@@ -310,8 +333,8 @@ authRouter.post('/request-otp', asyncHandler(async (req, res) => {
   const ipHash = createHash('sha256').update(ip).digest('hex');
   const since = new Date(Date.now() - 10 * 60_000);
   const [phoneCount, ipCount] = await Promise.all([
-    OtpRequest.countDocuments({ phone: phoneHash, createdAt: { $gte: since } }),
-    OtpRequest.countDocuments({ ipHash, createdAt: { $gte: since } })
+    OtpRequest.countDocuments({ phone: phoneHash, purpose: { $in: ['login', 'verify'] }, createdAt: { $gte: since } }),
+    OtpRequest.countDocuments({ ipHash, purpose: { $in: ['login', 'verify'] }, createdAt: { $gte: since } })
   ]);
   if (phoneCount >= 3 || ipCount >= 10) {
     res.status(429).json({ success: false, message: 'If the number is eligible, a code will be sent.', code: 'RATE_LIMITED' });
@@ -329,12 +352,15 @@ authRouter.post('/request-otp', asyncHandler(async (req, res) => {
     return;
   }
   const result = await otpService.issue(input.phone, input.purpose, ip);
+  const showDevelopmentCode = process.env.NODE_ENV === 'development' &&
+    (process.env.OTP_PROVIDER || 'console') === 'console' &&
+    Boolean(result.devCode);
   res.status(202).json({
     success: true,
     message: 'If the number is eligible, a code will be sent.',
     requestId: result.requestId,
     expiresAt: result.expiresAt,
-    ...(process.env.NODE_ENV !== 'production' ? { devCode: result.devCode } : {})
+    ...(showDevelopmentCode ? { devCode: result.devCode } : {})
   });
 }));
 
@@ -386,6 +412,148 @@ authRouter.post('/verify-otp', asyncHandler(async (req, res) => {
   await writeAudit({ actor: String(user._id), action: 'auth.login', entity: 'User', entityId: String(user._id), ip: req.ip });
   const session = await issueSession(res, String(user._id), user.role as 'customer' | 'sakhi');
   res.json({ success: true, accessToken: session.accessToken, data: safeUser(user) });
+}));
+
+authRouter.post('/password-reset/request', passwordResetRequestRateLimit, asyncHandler(async (req, res) => {
+  const input = passwordResetRequestSchema.parse(req.body);
+  if (!isBackendOtpDeliveryAvailable()) {
+    res.status(503).json({
+      success: false,
+      message: 'SMS password recovery is unavailable. Please try again later or contact support.',
+      code: 'OTP_DELIVERY_UNAVAILABLE'
+    });
+    return;
+  }
+
+  const phone = normalizePasswordResetPhone(input.phone);
+  const ip = req.ip || 'unknown';
+  const phoneHash = createHash('sha256').update(phone).digest('hex');
+  const ipHash = createHash('sha256').update(ip).digest('hex');
+  const since = new Date(Date.now() - 10 * 60_000);
+  const [phoneCount, ipCount] = await Promise.all([
+    OtpRequest.countDocuments({ phone: phoneHash, purpose: 'password_reset', createdAt: { $gte: since } }),
+    OtpRequest.countDocuments({ ipHash, purpose: 'password_reset', createdAt: { $gte: since } })
+  ]);
+  if (phoneCount >= 3 || ipCount >= 10) {
+    res.status(429).json({
+      success: false,
+      message: 'Too many recovery requests. Please wait before trying again.',
+      code: 'RATE_LIMITED'
+    });
+    return;
+  }
+
+  const candidates = await User.find({
+    phone: { $in: passwordResetPhoneVariants(phone) },
+    role: { $in: ['customer', 'sakhi'] },
+    isActive: true,
+    isBlocked: { $ne: true }
+  }).limit(2);
+  const eligibleUser = candidates.length === 1;
+  const otp = await otpService.issue(phone, 'password_reset', ip, false);
+  if (eligibleUser) {
+    void otpService.send(phone, otp.otpCode, 'password_reset').catch(error => {
+      const message = error instanceof Error ? error.message : 'Unknown delivery error';
+      console.error(`Password reset SMS delivery failed: ${message}`);
+    });
+  }
+  const showDevelopmentCode = eligibleUser &&
+    process.env.NODE_ENV === 'development' &&
+    (process.env.OTP_PROVIDER || 'console') === 'console' &&
+    Boolean(otp.devCode);
+
+  res.status(202).json({
+    success: true,
+    message: 'If an active account uses this number and SMS is available, a reset code may be sent. Contact support if it does not arrive.',
+    requestId: otp.requestId,
+    expiresAt: otp.expiresAt,
+    ...(showDevelopmentCode ? { devCode: otp.devCode } : {})
+  });
+}));
+
+authRouter.post('/password-reset/confirm', passwordResetConfirmRateLimit, asyncHandler(async (req, res) => {
+  const input = passwordResetConfirmSchema.parse(req.body);
+  const ipHash = createHash('sha256').update(req.ip || 'unknown').digest('hex');
+  const verifyCount = await OtpRequest.countDocuments({
+    ipHash,
+    purpose: 'password_reset',
+    createdAt: { $gte: new Date(Date.now() - 60 * 60_000) }
+  });
+  if (verifyCount > 10) {
+    res.status(429).json({ success: false, message: 'Too many recovery attempts.', code: 'RATE_LIMITED' });
+    return;
+  }
+
+  const phone = normalizePasswordResetPhone(input.phone);
+  if (!await otpService.verify(input.requestId, phone, input.code, 'password_reset')) {
+    res.status(400).json({
+      success: false,
+      message: 'The code is invalid or expired.',
+      code: 'INVALID_OTP'
+    });
+    return;
+  }
+
+  const candidates = await User.find({
+    phone: { $in: passwordResetPhoneVariants(phone) },
+    role: { $in: ['customer', 'sakhi'] },
+    isActive: true,
+    isBlocked: { $ne: true }
+  }).limit(2);
+  if (candidates.length !== 1) {
+    res.status(400).json({
+      success: false,
+      message: 'The code is invalid or expired.',
+      code: 'INVALID_OTP'
+    });
+    return;
+  }
+
+  const user = candidates[0];
+  const passwordHash = await hashPassword(input.newPassword);
+  const session = await mongoose.startSession();
+  let resetApplied = false;
+  try {
+    await session.withTransaction(async () => {
+      const updated = await User.findOneAndUpdate(
+        { _id: user._id, isActive: true, isBlocked: { $ne: true }, role: { $in: ['customer', 'sakhi'] } },
+        {
+          $set: { passwordHash, phoneVerified: true, failedLoginAttempts: 0 },
+          $unset: { lockUntil: 1 },
+          $inc: { tokenVersion: 1 }
+        },
+        { returnDocument: 'after', runValidators: true, session }
+      );
+      if (!updated) return;
+
+      await RefreshToken.updateMany(
+        { user: user._id, revokedAt: null },
+        { $set: { revokedAt: new Date() } },
+        { session }
+      );
+      resetApplied = true;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  if (!resetApplied) {
+    res.status(400).json({
+      success: false,
+      message: 'The code is invalid or expired.',
+      code: 'INVALID_OTP'
+    });
+    return;
+  }
+
+  await writeAudit({
+    actor: String(user._id),
+    action: 'auth.password-reset',
+    entity: 'User',
+    entityId: String(user._id),
+    ip: req.ip
+  });
+  res.json({ success: true, message: 'Password updated. Sign in with your new password.' });
 }));
 
 authRouter.post('/admin/login', asyncHandler(async (req, res) => {

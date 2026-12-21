@@ -11,6 +11,7 @@ const profileSchema = new Schema({
   servicePincodes: { type: [String], default: [], validate: [(values: string[]) => values.every(value => /^\d{6}$/.test(value)), 'Pincodes must be 6 digits'] },
   areaLabel: { type: String, default: '', trim: true, maxlength: 200 },
   fullAddress: { type: String, trim: true, maxlength: 500 },
+  availability: { type: String, enum: ['available', 'limited', 'unavailable'], default: 'available', index: true },
   skills: { type: [String], default: [] },
   bio: { type: String, default: '', trim: true, maxlength: 2000 },
   experienceYears: { type: Number, default: 0, min: 0, max: 60 },

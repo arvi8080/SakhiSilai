@@ -77,6 +77,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
   const [adminStats, setAdminStats] = useState<AdminStats | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [orderActionError, setOrderActionError] = useState('');
+  const [reviewActionError, setReviewActionError] = useState('');
   const [savingOrderId, setSavingOrderId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1252,6 +1253,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                 <h3 className="font-black text-lg text-[#2A1B3D]">⭐ समीक्षा प्रबंधन (Review Moderation)</h3>
                 <span className="text-xs font-bold text-stone-500">Total Reviews: {reviews.length}</span>
               </div>
+              {reviewActionError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{reviewActionError}</p>}
 
               <div className="space-y-3">
                 {reviews.map(rev => (
@@ -1266,7 +1268,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = () => {
                     </div>
 
                     <button
-                      onClick={() => deleteReview(rev.id)}
+                      onClick={async () => {
+                        setReviewActionError('');
+                        try {
+                          await deleteReview(rev.id);
+                        } catch (error) {
+                          setReviewActionError(error instanceof Error ? error.message : 'Review could not be removed.');
+                        }
+                      }}
                       className="px-3 py-1.5 bg-red-50 text-red-600 hover:bg-red-100 rounded-xl font-bold transition shrink-0"
                     >
                       Remove Review 🗑️

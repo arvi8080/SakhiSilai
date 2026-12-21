@@ -51,6 +51,7 @@ interface ProfileWithUser {
   completedOrders?: number;
   capacityPerWeek?: number;
   reservedCount?: number;
+  availability?: 'available' | 'limited' | 'unavailable';
   startingPrice?: number;
   skills?: string[];
   createdAt?: Date;
@@ -102,7 +103,9 @@ function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
     rating: Number(profile.rating) || 0,
     reviewCount: Number(profile.ratingCount) || 0,
     completedOrdersCount: Number(profile.completedOrders) || 0,
-    availability: 'available',
+    availability: profile.availability === 'limited' || profile.availability === 'unavailable'
+      ? profile.availability
+      : 'available',
     maxActiveOrders: Number(profile.capacityPerWeek) || 0,
     currentActiveOrders: Number(profile.reservedCount) || 0,
     servicesOffered: [],

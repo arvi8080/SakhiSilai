@@ -6,6 +6,7 @@ import { LanguageProvider } from './context/LanguageContext';
 import { Navbar } from './components/common/Navbar';
 import { Footer } from './components/common/Footer';
 import { getPathForTab, getTabForPath } from './routing/routes';
+import { hasAccessToken } from './services/api';
 
 // Pages
 import { HomeLanding as Home } from './pages/public/HomeLanding';
@@ -133,9 +134,11 @@ const AppContent: React.FC = () => {
   ]);
 
   const handleNavigate = (tab: string, extraData?: { tailorId?: string; designId?: string; orderId?: string; categoryId?: string; pincode?: string }) => {
+    const hasAuthenticatedSession = isLoggedIn || hasAccessToken();
+
     // Unified Join / Become a Tailor routing logic
     if (tab === 'become_tailor' || tab === 'join_tailor') {
-      if (!isLoggedIn) {
+      if (!hasAuthenticatedSession) {
         setPendingRedirectTab('dashboard');
         setRedirectNotice("🔐 दर्जी बनने / जुड़ने (Join as a Tailor) के लिए कृपया पहले लॉगिन या खाता बनाएं (Please login or register to become a tailor partner)");
         navigate(getPathForTab('register'));
@@ -150,7 +153,7 @@ const AppContent: React.FC = () => {
     }
 
     // Check if target tab is protected and user is not logged in
-    if (!isLoggedIn && PROTECTED_TABS.includes(tab)) {
+    if (!hasAuthenticatedSession && PROTECTED_TABS.includes(tab)) {
       setPendingRedirectTab(tab);
       if (extraData?.tailorId) {
         setPendingTailorId(extraData.tailorId);

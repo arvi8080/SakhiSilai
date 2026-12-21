@@ -1,4 +1,4 @@
-import type { OrderPlacementInput, ServiceCategory, TailorProfile, User } from '../types';
+import type { OrderPlacementInput, Review, ServiceCategory, TailorProfile, User } from '../types';
 
 const getBaseUrl = () => {
   if (import.meta.env.VITE_API_URL) {
@@ -441,16 +441,16 @@ export async function fetchOrderQuoteApi(input: {
 }
 
 export async function updateTailorAvailabilityApi(tailorId: string, availability: string) {
-  const res = await authenticatedFetch(`${API_BASE_URL}/tailors/availability`, {
-    method: 'POST',
+  const res = await authenticatedFetch(`${API_BASE_URL}/sakhis/me`, {
+    method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tailorId, availability })
+    body: JSON.stringify({ availability })
   });
   const result = await res.json();
-  if (!res.ok || !result.success || !result.data) {
+  if (!res.ok || !result.success || !result.data || String(result.data._id) !== tailorId) {
     throw new Error(result.message || 'Availability could not be updated');
   }
-  return result.data;
+  return { availability: result.data.availability };
 }
 
 export async function updateTailorProfileApi(tailorId: string, updates: Record<string, unknown>) {
@@ -498,14 +498,19 @@ export async function deleteTailorGalleryImageApi(tailorId: string, imageIndex: 
 
 export async function updateTailorCapacityApi(tailorId: string, maxActiveOrders: number) {
   try {
-    const res = await authenticatedFetch(`${API_BASE_URL}/tailors/${tailorId}/capacity`, {
-      method: 'POST',
+    const res = await authenticatedFetch(`${API_BASE_URL}/sakhis/me`, {
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ maxActiveOrders })
+      body: JSON.stringify({ capacityPerWeek: maxActiveOrders })
     });
     const result = await res.json();
-    if (!res.ok || !result.success) throw new Error(result.message || 'Capacity update failed');
-    return result.data;
+    if (!res.ok || !result.success || !result.data || String(result.data._id) !== tailorId) {
+      throw new Error(result.message || 'Capacity update failed');
+    }
+    return {
+      maxActiveOrders: Number(result.data.capacityPerWeek),
+      currentActiveOrders: Number(result.data.reservedCount || 0)
+    };
   } catch (err) {
     throw err instanceof Error ? err : new Error('Capacity update failed');
   }
@@ -568,6 +573,74 @@ export async function fetchOrdersApi(customerId?: string, tailorId?: string) {
   return result.data;
 }
 
+function mapReviewResponse(raw: Record<string, unknown>): Review {
+  const customer = raw.customer && typeof raw.customer === 'object'
+    ? raw.customer as Record<string, unknown>
+    : undefined;
+  const createdAt = String(raw.date ?? raw.createdAt ?? '');
+  return {
+    id: String(raw.id ?? raw._id ?? ''),
+    orderId: String(raw.orderId ?? raw.order ?? ''),
+    customerId: String(raw.customerId ?? customer?._id ?? raw.customer ?? ''),
+    customerName: String(raw.customerName ?? customer?.name ?? 'Customer'),
+    customerVillage: String(raw.customerVillage ?? ''),
+    tailorId: String(raw.tailorId ?? raw.sakhi ?? ''),
+    rating: Number(raw.rating),
+    comment: String(raw.comment ?? ''),
+    date: createdAt.slice(0, 10)
+  };
+}
+
+export async function fetchSakhiReviewsApi(sakhiId: string): Promise<Review[]> {
+  const res = await fetch(`${API_BASE_URL}/reviews/sakhi/${encodeURIComponent(sakhiId)}`, { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Reviews could not be loaded');
+  }
+  return result.data.map((review: Record<string, unknown>) => mapReviewResponse(review));
+}
+
+export async function fetchAdminReviewsApi(): Promise<Review[]> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/reviews/admin`, { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Reviews could not be loaded');
+  }
+  return result.data.map((review: Record<string, unknown>) => mapReviewResponse(review));
+}
+
+export async function createReviewApi(orderId: string, rating: number, comment: string): Promise<{
+  review: Review;
+  rating: number;
+  ratingCount: number;
+}> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/reviews`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId, rating, comment })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data?.review) {
+    throw new Error(result.message || 'Review could not be saved');
+  }
+  return {
+    review: mapReviewResponse(result.data.review as Record<string, unknown>),
+    rating: Number(result.data.rating),
+    ratingCount: Number(result.data.ratingCount)
+  };
+}
+
+export async function deleteReviewApi(reviewId: string): Promise<{ rating: number; ratingCount: number }> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/reviews/${encodeURIComponent(reviewId)}`, {
+    method: 'DELETE'
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Review could not be removed');
+  }
+  return { rating: Number(result.data.rating), ratingCount: Number(result.data.ratingCount) };
+}
+
 export async function createApiOrder(orderData: OrderPlacementInput, idempotencyKey: string) {
   const res = await authenticatedFetch(BOOKING_API_ENDPOINTS.createOrder.url(), {
     method: BOOKING_API_ENDPOINTS.createOrder.method,
@@ -601,6 +674,17 @@ export async function updateApiOrderStatus(orderId: string, status: string, note
   const result = await res.json();
   if (!res.ok || !result.success || !result.data) {
     throw new Error(result.message || 'Order status could not be updated');
+  }
+  return result;
+}
+
+export async function rejectApiOrder(orderId: string): Promise<{ success: boolean; data: Record<string, unknown> }> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/orders/${encodeURIComponent(orderId)}/reject`, {
+    method: 'PATCH'
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || !result.data) {
+    throw new Error(result.message || 'Order request could not be declined');
   }
   return result;
 }
@@ -719,6 +803,38 @@ export async function fetchAdminStats(): Promise<AdminStats> {
     throw new Error(result?.message || 'Could not load dashboard statistics');
   }
   return stats as AdminStats;
+}
+
+export async function fetchAdminUsersApi(): Promise<User[]> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/admin/users`, { cache: 'no-store' });
+  const result = await res.json();
+  if (!res.ok || !result.success || !Array.isArray(result.data)) {
+    throw new Error(result.message || 'Could not load customer accounts');
+  }
+  return result.data.map((raw: unknown) => {
+    if (typeof raw !== 'object' || raw === null) {
+      throw new Error('Customer account response contains an invalid user');
+    }
+    const user = raw as Record<string, unknown>;
+    if (typeof user.id !== 'string' || typeof user.name !== 'string' ||
+      typeof user.phone !== 'string' || typeof user.createdAt !== 'string') {
+      throw new Error('Customer account response contains an invalid user');
+    }
+    return {
+      id: user.id,
+      name: user.name,
+      phone: user.phone,
+      ...(typeof user.email === 'string' ? { email: user.email } : {}),
+      role: 'customer',
+      village: typeof user.village === 'string' ? user.village : '',
+      district: typeof user.district === 'string' ? user.district : '',
+      state: typeof user.state === 'string' ? user.state : '',
+      ...(typeof user.avatar === 'string' ? { avatar: user.avatar } : {}),
+      createdAt: user.createdAt,
+      isVerified: user.isVerified === true,
+      isBlocked: user.isBlocked === true
+    };
+  });
 }
 
 export async function fetchComplaintsApi() {
@@ -914,30 +1030,48 @@ export async function registerTailorApi(application: {
   return result.data;
 }
 
-export async function forgotPasswordApi(email: string) {
-  try {
-    const res = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email })
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
-  }
+export interface PasswordResetRequestResult {
+  message: string;
+  requestId: string;
+  expiresAt: string;
+  devCode?: string;
 }
 
-export async function resetPasswordApi(email: string, newPassword: string) {
-  try {
-    const res = await fetch(`${API_BASE_URL}/auth/reset-password`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, newPassword })
-    });
-    return await res.json();
-  } catch (err) {
-    return null;
+export async function requestPasswordResetApi(phone: string): Promise<PasswordResetRequestResult> {
+  const res = await fetch(`${API_BASE_URL}/auth/password-reset/request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || typeof result.requestId !== 'string' ||
+    typeof result.message !== 'string' || typeof result.expiresAt !== 'string') {
+    throw new Error(result.message || 'Password recovery could not be started.');
   }
+  return {
+    message: result.message,
+    requestId: result.requestId,
+    expiresAt: result.expiresAt,
+    ...(typeof result.devCode === 'string' ? { devCode: result.devCode } : {})
+  };
+}
+
+export async function confirmPasswordResetApi(input: {
+  phone: string;
+  requestId: string;
+  code: string;
+  newPassword: string;
+}): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE_URL}/auth/password-reset/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input)
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || typeof result.message !== 'string') {
+    throw new Error(result.message || 'Password could not be updated.');
+  }
+  return { message: result.message };
 }
 
 // Payment API

@@ -3,6 +3,8 @@ import mongoose, { Schema } from 'mongoose';
 const orderSchema = new Schema({
   orderNumber: { type: String, unique: true, sparse: true },
   customer: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  idempotencyKey: { type: String, maxlength: 128 },
+  idempotencyFingerprint: { type: String, select: false },
   sakhi: { type: Schema.Types.ObjectId, ref: 'SakhiProfile', default: null, index: true },
   service: { type: Schema.Types.ObjectId, ref: 'Service', default: null, index: true },
   deliveryPincode: { type: String, match: /^\d{6}$/ },
@@ -38,6 +40,7 @@ const orderSchema = new Schema({
   },
   cashReceivedAt: Date,
   cashReceivedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  cashReceivedAmount: { type: Number, min: 0, default: 0 },
   paymentTransactionId: String,
   commissionPercent: { type: Number, required: true, min: 0, max: 100 },
   commissionAmount: { type: Number, required: true, min: 0 },
@@ -49,4 +52,8 @@ const orderSchema = new Schema({
 
 orderSchema.index({ customer: 1, status: 1, createdAt: -1 });
 orderSchema.index({ sakhi: 1, status: 1, createdAt: -1 });
+orderSchema.index(
+  { customer: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 export const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);

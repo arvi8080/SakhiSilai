@@ -63,11 +63,20 @@ categoryRouter.get('/:id/sakhis', publicSakhiLimit, asyncHandler(async (req, res
   }
   const prices = await SakhiServicePrice.find({ service: service._id, isActive: true }).lean();
   const userIds = prices.map(price => price.sakhi);
+  const weekStart = new Date();
+  weekStart.setUTCHours(0, 0, 0, 0);
+  weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
   const profiles = await SakhiProfile.find({
     user: { $in: userIds },
     isApproved: true,
+    availability: { $ne: 'unavailable' },
     servicePincodes: input.pincode,
-    $expr: { $lt: [{ $ifNull: ['$reservedCount', 0] }, '$capacityPerWeek'] }
+    $expr: {
+      $or: [
+        { $ne: ['$reservationWeekStart', weekStart] },
+        { $lt: [{ $ifNull: ['$reservedCount', 0] }, { $ifNull: ['$capacityPerWeek', 0] }] }
+      ]
+    }
   }).lean();
   const users = await User.find({ _id: { $in: profiles.map(profile => profile.user) }, role: 'sakhi', isActive: true, isBlocked: { $ne: true } }).lean();
   const allowedUsers = new Set(users.map(user => String(user._id)));

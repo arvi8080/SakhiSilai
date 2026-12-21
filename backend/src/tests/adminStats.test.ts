@@ -2,6 +2,8 @@ import request from 'supertest';
 import { jest } from '@jest/globals';
 import { createApp } from '../app.js';
 import { User } from '../models/User.js';
+import { SakhiProfile } from '../models/SakhiProfile.js';
+import { Order } from '../models/Order.js';
 import { issueAccessToken } from '../middleware/auth.js';
 
 const app = createApp({ NODE_ENV: 'test', ALLOWED_ORIGINS: 'http://localhost' });
@@ -13,6 +15,17 @@ async function requestStats(customerStats: { totalCustomers: number; verifiedCus
     })
   } as never);
   const aggregate = jest.spyOn(User, 'aggregate').mockResolvedValue(customerStats as never);
+  const sakhiCounts = [3, 2, 1];
+  let sakhiCountIndex = 0;
+  jest.spyOn(SakhiProfile, 'countDocuments').mockImplementation(() =>
+    Promise.resolve(sakhiCounts[sakhiCountIndex++]) as never
+  );
+  const orderCounts = [6, 3, 2];
+  let orderCountIndex = 0;
+  jest.spyOn(Order, 'countDocuments').mockImplementation(() =>
+    Promise.resolve(orderCounts[orderCountIndex++]) as never
+  );
+  jest.spyOn(Order, 'aggregate').mockResolvedValue([{ totalRevenue: 1200 }] as never);
 
   const response = await request(app)
     .get('/api/v1/admin/stats')
@@ -86,5 +99,19 @@ describe('admin customer statistics', () => {
     const { response } = await requestStats();
 
     expect(response.headers['cache-control']).toBe('no-store');
+  });
+
+  it('uses Mongo-backed tailor, order, and completed-order revenue totals', async () => {
+    const { response } = await requestStats();
+
+    expect(response.body.data).toMatchObject({
+      totalTailors: 3,
+      verifiedTailors: 2,
+      pendingTailors: 1,
+      totalOrders: 6,
+      activeOrders: 3,
+      completedOrders: 2,
+      totalRevenue: 1200
+    });
   });
 });

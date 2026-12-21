@@ -77,6 +77,19 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   mocks.selectedLanguage = 'en';
+  mocks.designs[0] = {
+    id: 'design-1',
+    tailorId: 'sakhi-1',
+    categoryId: 'jeans',
+    categoryName: 'Jeans',
+    serviceId: 'service-1',
+    title: 'Jeans',
+    price: 450,
+    estDays: 1,
+    image: '',
+    description: '',
+    isAvailable: true
+  };
 });
 
 describe('Sakhi order booking', () => {
@@ -89,18 +102,38 @@ describe('Sakhi order booking', () => {
     await waitFor(() => expect(mocks.fetchOrderQuoteApi).not.toHaveBeenCalled());
   });
 
-  it('shows a translated generic error and retries the quote without losing form values', async () => {
+  it('shows the API error and retries the quote without losing form values', async () => {
     mocks.fetchSakhiServicesApi.mockResolvedValue([service]);
     mocks.fetchOrderQuoteApi
       .mockRejectedValueOnce(new Error('API endpoint not found'))
       .mockResolvedValue({ unitPrice: 450, quantity: 1, deliveryFee: null, total: 450, estimatedDays: 1 });
     renderPage();
     fireEvent.change(screen.getByLabelText('bookingPincode'), { target: { value: '226301' } });
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('bookingQuoteFailed'), { timeout: 2000 });
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('bookingQuoteFailed');
+      expect(screen.getByRole('alert').textContent).toContain('API endpoint not found');
+    }, { timeout: 2000 });
     expect(screen.getByLabelText('bookingPincode')).toHaveProperty('value', '226301');
     fireEvent.click(screen.getByRole('button', { name: 'bookingRetry' }));
     await waitFor(() => expect(screen.getAllByText('₹450').length).toBeGreaterThan(0), { timeout: 2000 });
-    expect(screen.queryByText('API endpoint not found')).toBeNull();
+  });
+
+  it('does not attach an unrelated service when the design has no compatible category', async () => {
+    mocks.designs[0] = { ...mocks.designs[0], serviceId: '' };
+    mocks.fetchSakhiServicesApi.mockResolvedValue([{ ...service, category: 'blouse' }]);
+    mocks.fetchOrderQuoteApi.mockResolvedValue({
+      unitPrice: 450,
+      quantity: 1,
+      deliveryFee: null,
+      total: 450,
+      estimatedDays: 1
+    });
+    renderPage();
+    fireEvent.change(screen.getByLabelText('bookingPincode'), { target: { value: '226301' } });
+
+    await waitFor(() => expect(mocks.fetchOrderQuoteApi).toHaveBeenCalled(), { timeout: 2000 });
+    expect(mocks.fetchOrderQuoteApi.mock.calls[0][0]).not.toHaveProperty('serviceId');
+    expect(screen.queryByLabelText('bookingStitchingService')).toBeNull();
   });
 
   it('re-quotes quantity changes and keeps order submission disabled without a valid quote', async () => {

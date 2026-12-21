@@ -56,9 +56,13 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
 
   const authMode = initialMode;
 
-  // Form Fields (Email Only - Mobile Option Removed)
+  // Authentication form fields
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [resetPhone, setResetPhone] = useState('');
+  const [resetRequestId, setResetRequestId] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [developmentResetCode, setDevelopmentResetCode] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -119,19 +123,26 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
     e.preventDefault();
     setLoginError(null);
     setForgotNotice(null);
+    if (!/^[6-9]\d{9}$/.test(resetPhone)) {
+      setLoginError(lang === 'hi' ? 'कृपया 10 अंकों का सही मोबाइल नंबर दर्ज करें।' : 'Enter a valid 10-digit mobile number.');
+      return;
+    }
     setIsSubmitting(true);
 
     try {
-      const result = await forgotPassword(email);
-      if (result.success) {
+      const result = await forgotPassword(`+91${resetPhone}`);
+      if (result.success && result.requestId) {
+        setResetRequestId(result.requestId);
+        setDevelopmentResetCode(result.devCode || '');
+        setResetCode('');
         setForgotNotice(lang === 'hi'
-          ? '🔑 पासवर्ड रीसेट सत्यापन सफल! नीचे बटन पर क्लिक करके नया पासवर्ड सेट करें।'
-          : '🔑 Account verified! Click below to set your new password.');
+          ? 'यदि इस नंबर से सक्रिय खाता जुड़ा है और SMS सेवा उपलब्ध है, तो OTP आ सकता है। OTP न आए तो सहायता से संपर्क करें।'
+          : 'If an active account uses this number and SMS is available, a code may arrive. Contact support if it does not.');
       } else {
-        setLoginError(result.message || (lang === 'hi' ? 'इस ईमेल से कोई खाता नहीं मिला।' : 'No account found with this email address.'));
+        setLoginError(result.message || (lang === 'hi' ? 'OTP अनुरोध नहीं हो पाया। कृपया पुनः प्रयास करें।' : 'Could not request a code. Please try again.'));
       }
-    } catch (err) {
-      setLoginError(lang === 'hi' ? 'त्रुटि हुई। कृपया पुनः प्रयास करें।' : 'An error occurred. Please try again.');
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : (lang === 'hi' ? 'त्रुटि हुई। कृपया पुनः प्रयास करें।' : 'An error occurred. Please try again.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -152,25 +163,31 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
       setLoginError(lang === 'hi' ? 'पासवर्ड कम से कम 12 अक्षरों का होना चाहिए।' : 'Password must be at least 12 characters long.');
       return;
     }
+    if (!resetRequestId || !/^[0-9]{6}$/.test(resetCode)) {
+      setLoginError(lang === 'hi' ? 'कृपया SMS में मिला 6 अंकों का OTP दर्ज करें।' : 'Enter the 6-digit code sent by SMS.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
-      const result = await resetPassword(email, newPassword);
+      const result = await resetPassword(`+91${resetPhone}`, resetRequestId, resetCode, newPassword);
       if (result.success) {
         setResetNotice(lang === 'hi'
           ? '✅ पासवर्ड सफलतापूर्वक अपडेट हो गया! अब अपने नए पासवर्ड से लॉगिन करें।'
           : '✅ Password updated successfully! Please login with your new password.');
-        setPassword(newPassword);
+        setPassword('');
         setNewPassword('');
         setConfirmPassword('');
+        setResetCode('');
+        setResetRequestId('');
         setTimeout(() => {
           setActiveTab('login');
         }, 1500);
       } else {
-        setLoginError(result.message || (lang === 'hi' ? 'पासवर्ड अपडेट करने में विफलता।' : 'Failed to update password.'));
+        setLoginError(result.message || (lang === 'hi' ? 'पासवर्ड अपडेट नहीं हो पाया। कृपया पुनः प्रयास करें।' : 'Password could not be updated. Please try again.'));
       }
-    } catch (err) {
-      setLoginError(lang === 'hi' ? 'त्रुटि हुई। कृपया पुनः प्रयास करें।' : 'An error occurred. Please try again.');
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : (lang === 'hi' ? 'त्रुटि हुई। कृपया पुनः प्रयास करें।' : 'An error occurred. Please try again.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -540,8 +557,8 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
             </h2>
             <p className="text-xs text-stone-500">
               {lang === 'hi'
-                ? 'अपना पंजीकृत ईमेल दर्ज करें, हम आपको पासवर्ड रीसेट सत्यापन भेजेंगे'
-                : 'Enter your registered email address to verify & reset your password'}
+                ? 'पंजीकरण के समय दिया गया मोबाइल नंबर दर्ज करें।'
+                : 'Enter the mobile number you used to register.'}
             </p>
           </div>
 
@@ -556,6 +573,11 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
               <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 text-xs font-bold text-emerald-900 text-center leading-relaxed">
                 {forgotNotice}
               </div>
+              {import.meta.env.DEV && developmentResetCode && (
+                <p className="text-center text-xs font-bold text-amber-800">
+                  Development OTP: <span className="font-black">{developmentResetCode}</span>
+                </p>
+              )}
               <Link
                 to={getPathForTab('reset_password')}
                 className="w-full py-4 bg-[#1B4D3E] hover:bg-[#133A2E] text-white font-black rounded-2xl shadow-lg transition active:scale-95 text-xs flex items-center justify-center gap-2"
@@ -563,25 +585,40 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
                 <RefreshCw className="w-4 h-4 text-amber-300" />
                 <span>{lang === 'hi' ? 'नया पासवर्ड सेट करें (Reset Password)' : 'Proceed to Set New Password'}</span>
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotNotice(null);
+                  setResetRequestId('');
+                  setDevelopmentResetCode('');
+                }}
+                className="w-full text-xs font-bold text-stone-600 underline"
+              >
+                {lang === 'hi' ? 'दूसरा OTP मंगाएं' : 'Request another code'}
+              </button>
             </div>
           ) : (
             <form onSubmit={handleForgotPassword} className="space-y-4 text-xs font-bold">
               <div>
-                <label htmlFor="forgotEmail" className="block text-stone-700 mb-1.5">
-                  {lang === 'hi' ? 'पंजीकृत ईमेल पता (Registered Email Address)' : 'Registered Email Address'}
+                <label htmlFor="forgotPhone" className="block text-stone-700 mb-1.5">
+                  {lang === 'hi' ? 'पंजीकृत मोबाइल नंबर' : 'Registered mobile number'}
                 </label>
-                <div className="relative">
+                <div className="flex items-center rounded-2xl border border-stone-200 bg-stone-50 focus-within:ring-2 focus-within:ring-[#E91E63]">
+                  <span className="border-r border-stone-200 px-3.5 py-3.5 text-sm text-stone-600" aria-hidden="true">+91</span>
                   <input
-                    id="forgotEmail"
-                    name="forgotEmail"
-                    type="email"
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
-                    placeholder="e.g. user@example.com"
-                    className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3.5 pl-10 text-sm text-[#2A1B3D] focus:ring-2 focus:ring-[#E91E63] focus:outline-none"
+                    id="forgotPhone"
+                    name="forgotPhone"
+                    type="tel"
+                    inputMode="numeric"
+                    autoComplete="tel-national"
+                    pattern="[6-9][0-9]{9}"
+                    maxLength={10}
+                    value={resetPhone}
+                    onChange={e => setResetPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="9876543210"
+                    className="min-w-0 flex-1 bg-transparent p-3.5 text-sm text-[#2A1B3D] focus:outline-none"
                     required
                   />
-                  <Mail className="w-4 h-4 text-stone-400 absolute left-3.5 top-4" />
                 </div>
               </div>
 
@@ -590,7 +627,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
                 disabled={isSubmitting}
                 className="w-full py-4 bg-[#E91E63] hover:bg-[#D81B60] text-white font-black rounded-2xl shadow-lg shadow-pink-500/25 transition active:scale-95 text-xs flex items-center justify-center gap-2"
               >
-                <span>{isSubmitting ? (lang === 'hi' ? 'जाँच हो रही है...' : 'Verifying Email...') : (lang === 'hi' ? 'सत्यापित करें (Verify Email)' : 'Verify Registered Email')}</span>
+                <span>{isSubmitting ? (lang === 'hi' ? 'OTP भेजा जा रहा है...' : 'Requesting code...') : (lang === 'hi' ? 'OTP भेजें' : 'Send code')}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
@@ -622,7 +659,9 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
               {lang === 'hi' ? 'नया पासवर्ड बनाएं' : 'Create New Password'}
             </h2>
             <p className="text-xs text-stone-500">
-              Account: <strong>{email}</strong>
+              {resetRequestId
+                ? `${lang === 'hi' ? 'मोबाइल नंबर' : 'Mobile number'}: +91 ${resetPhone}`
+                : (lang === 'hi' ? 'पहले अपने मोबाइल पर OTP मंगाएं।' : 'Request a code to your phone first.')}
             </p>
           </div>
 
@@ -632,7 +671,36 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
             </div>
           )}
 
+          {!resetRequestId ? (
+            <Link
+              to={getPathForTab('forgot_password')}
+              className="block w-full py-4 bg-[#E91E63] text-white text-center font-black rounded-2xl text-xs"
+            >
+              {lang === 'hi' ? 'OTP मंगाएं' : 'Request a code'}
+            </Link>
+          ) : (
           <form onSubmit={handleResetPassword} className="space-y-4 text-xs font-bold">
+            <div>
+              <label htmlFor="resetCode" className="block text-stone-700 mb-1">
+                {lang === 'hi' ? 'SMS से मिला 6 अंकों का OTP' : '6-digit code from SMS'}
+              </label>
+              <input
+                id="resetCode"
+                name="resetCode"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                value={resetCode}
+                onChange={e => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3.5 text-sm tracking-[0.3em] text-[#2A1B3D]"
+                required
+              />
+              <p className="mt-1 text-[11px] font-medium text-stone-500">
+                {lang === 'hi' ? 'OTP 5 मिनट तक मान्य है।' : 'The code is valid for 5 minutes.'}
+              </p>
+            </div>
             <div>
               <label htmlFor="newPassword" className="block text-stone-700 mb-1">
                 {lang === 'hi' ? 'नया पासवर्ड (New Password)' : 'New Password'}
@@ -642,6 +710,9 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
                   id="newPassword"
                   name="newPassword"
                   type="password"
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={128}
                   value={newPassword}
                   onChange={e => setNewPassword(e.target.value)}
                   placeholder="******"
@@ -661,6 +732,9 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
                   id="confirmPassword"
                   name="confirmPassword"
                   type="password"
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={128}
                   value={confirmPassword}
                   onChange={e => setConfirmPassword(e.target.value)}
                   placeholder="******"
@@ -680,6 +754,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+          )}
 
           <div className="text-center pt-2 border-t border-stone-100">
             <Link

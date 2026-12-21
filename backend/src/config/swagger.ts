@@ -447,10 +447,10 @@ const options: swaggerJsdoc.Options = {
           }
         }
       },
-      '/api/auth/forgot-password': {
+      '/api/v1/auth/password-reset/request': {
         post: {
-          summary: 'Request password recovery',
-          description: 'Password recovery is unavailable until a verified email or SMS delivery provider is configured.',
+          summary: 'Request a phone OTP to reset a password',
+          description: 'Returns the same response for eligible and unknown numbers. SMS delivery must be configured.',
           tags: ['Auth'],
           requestBody: {
             required: true,
@@ -458,21 +458,22 @@ const options: swaggerJsdoc.Options = {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['email'],
-                  properties: { email: { type: 'string', format: 'email' } }
+                  required: ['phone'],
+                  properties: { phone: { type: 'string', pattern: '^\\+?[0-9]{10,15}$' } }
                 }
               }
             }
           },
           responses: {
-            '503': { description: 'Secure password recovery is not configured' }
+            '202': { description: 'Request accepted without disclosing whether the number is registered' },
+            '429': { description: 'Recovery request limit exceeded' },
+            '503': { description: 'SMS delivery is unavailable' }
           }
         }
       },
-      '/api/auth/reset-password': {
+      '/api/v1/auth/password-reset/confirm': {
         post: {
-          summary: 'Reset a password',
-          description: 'Password recovery is unavailable until a verified email or SMS delivery provider is configured.',
+          summary: 'Reset a password using a phone OTP',
           tags: ['Auth'],
           requestBody: {
             required: true,
@@ -480,9 +481,11 @@ const options: swaggerJsdoc.Options = {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['email', 'newPassword'],
+                  required: ['requestId', 'phone', 'code', 'newPassword'],
                   properties: {
-                    email: { type: 'string', format: 'email' },
+                    requestId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' },
+                    phone: { type: 'string', pattern: '^\\+?[0-9]{10,15}$' },
+                    code: { type: 'string', pattern: '^[0-9]{6}$' },
                     newPassword: { type: 'string', format: 'password', minLength: 12, maxLength: 128 }
                   }
                 }
@@ -490,7 +493,9 @@ const options: swaggerJsdoc.Options = {
             }
           },
           responses: {
-            '503': { description: 'Secure password recovery is not configured' }
+            '200': { description: 'Password updated and previous sessions revoked' },
+            '400': { description: 'Code is invalid or expired' },
+            '429': { description: 'Recovery attempt limit exceeded' }
           }
         }
       },

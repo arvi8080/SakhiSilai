@@ -138,4 +138,37 @@ describe('PaymentModal', () => {
 
     finishCreate?.({ data: { keyId: 'public-key', amount: 45000, currency: 'INR', orderId: 'provider-order' } });
   });
+
+  it('uses a distinct idempotency key when the customer changes online payment method', async () => {
+    const randomUUID = vi.fn()
+      .mockReturnValueOnce('upi-idempotency-key-123456')
+      .mockReturnValueOnce('advance-idempotency-key-12345');
+    vi.stubGlobal('crypto', { randomUUID });
+    mocks.createRazorpayOrderApi
+      .mockRejectedValueOnce(new Error('Checkout initialization failed'))
+      .mockResolvedValueOnce({ data: { keyId: 'public-key', amount: 20000, currency: 'INR', orderId: 'provider-order' } });
+    class MockCheckout {
+      open() {}
+    }
+    vi.stubGlobal('Razorpay', MockCheckout);
+    render(
+      <PaymentModal
+        isOpen
+        onClose={vi.fn()}
+        orderId="order-1"
+        orderNumber="SK-1"
+        amount={450}
+        tailorName="Sakhi"
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Continue to secure checkout/ }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /₹200 Advance/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Continue to secure checkout/ }));
+    await waitFor(() => expect(mocks.createRazorpayOrderApi).toHaveBeenCalledTimes(2));
+
+    expect(mocks.createRazorpayOrderApi.mock.calls.map(call => call[1])).toEqual(['upi', 'partial_advance']);
+    expect(mocks.createRazorpayOrderApi.mock.calls[0][2]).not.toBe(mocks.createRazorpayOrderApi.mock.calls[1][2]);
+  });
 });

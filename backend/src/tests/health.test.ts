@@ -60,6 +60,20 @@ describe('Phase 1 health and security', () => {
     expect(response.headers['access-control-allow-credentials']).toBe('true');
   });
 
+  it('allows credentialed cross-origin preflight requests for session refresh', async () => {
+    const origin = 'https://sakhisilai.vercel.app';
+    const response = await request(app)
+      .options('/api/v1/auth/refresh')
+      .set('Origin', origin)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'content-type');
+
+    expect(response.status).toBe(204);
+    expect(response.headers['access-control-allow-origin']).toBe(origin);
+    expect(response.headers['access-control-allow-credentials']).toBe('true');
+    expect(response.headers['access-control-allow-methods']).toContain('POST');
+  });
+
   it.each([
     'https://sakhisilai-other.vercel.app',
     'http://sakhisilai.vercel.app',

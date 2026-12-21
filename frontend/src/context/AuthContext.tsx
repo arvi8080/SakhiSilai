@@ -1,7 +1,20 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { User, UserRole } from '../types';
 import type { RegistrationInput } from '../services/api';
-import { fetchCurrentUserApi, refreshAuthSessionApi, loginUserApi, registerUserApi, exchangeFirebaseTokenApi, forgotPasswordApi, resetPasswordApi, updateUserAvatarApi, logoutApi, setAccessToken, clearAccessToken, hasAccessToken } from '../services/api';
+import {
+  fetchCurrentUserApi,
+  refreshAuthSessionApi,
+  loginUserApi,
+  registerUserApi,
+  exchangeFirebaseTokenApi,
+  requestPasswordResetApi,
+  confirmPasswordResetApi,
+  updateUserAvatarApi,
+  logoutApi,
+  setAccessToken,
+  clearAccessToken,
+  hasAccessToken
+} from '../services/api';
 
 interface AuthContextType {
   currentUser: User;
@@ -17,8 +30,8 @@ interface AuthContextType {
     state?: string;
   }) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   registerWithCredentials: (userData: RegistrationInput) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
-  forgotPassword: (email: string) => Promise<{ success: boolean; message?: string }>;
-  resetPassword: (email: string, newPassword: string) => Promise<{ success: boolean; message?: string }>;
+  forgotPassword: (phone: string) => Promise<{ success: boolean; message?: string; requestId?: string; devCode?: string }>;
+  resetPassword: (phone: string, requestId: string, code: string, newPassword: string) => Promise<{ success: boolean; message?: string }>;
   logout: () => void;
   updateUserProfile: (updates: Partial<User>) => void;
   updateUserAvatar: (avatar: string) => Promise<void>;
@@ -199,20 +212,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true, role: user.role };
   };
 
-  const forgotPassword = async (email: string): Promise<{ success: boolean; message?: string }> => {
-    const res = await forgotPasswordApi(email);
-    if (res && res.success) {
-      return { success: true, message: res.message };
-    }
-    return { success: false, message: res?.message || 'Email address not found in database.' };
+  const forgotPassword = async (phone: string): Promise<{ success: boolean; message?: string; requestId?: string; devCode?: string }> => {
+    const result = await requestPasswordResetApi(phone);
+    return {
+      success: true,
+      message: result.message,
+      requestId: result.requestId,
+      devCode: result.devCode
+    };
   };
 
-  const resetPassword = async (email: string, newPassword: string): Promise<{ success: boolean; message?: string }> => {
-    const res = await resetPasswordApi(email, newPassword);
-    if (res && res.success) {
-      return { success: true, message: res.message };
-    }
-    return { success: false, message: res?.message || 'Failed to update password.' };
+  const resetPassword = async (phone: string, requestId: string, code: string, newPassword: string): Promise<{ success: boolean; message?: string }> => {
+    const result = await confirmPasswordResetApi({ phone, requestId, code, newPassword });
+    return { success: true, message: result.message };
   };
 
   const logout = () => {

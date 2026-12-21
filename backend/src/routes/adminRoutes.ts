@@ -2,6 +2,9 @@ import { Router, Request, Response } from 'express';
 import { db } from '../data/db.js';
 import { User } from '../models/User.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
+import { Order } from '../models/Order.js';
+import { RefreshToken } from '../models/RefreshToken.js';
+import { z } from 'zod';
 import { writeAudit } from '../services/auditService.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
 import type { TailorProfile } from '../types/index.js';
@@ -104,26 +107,42 @@ adminRouter.get('/tailors', async (_req: Request, res: Response) => {
 
 // GET /api/admin/stats
 adminRouter.get('/stats', async (_req: Request, res: Response) => {
-  const [customerStats] = await User.aggregate<CustomerStats>([
-    { $match: { role: 'customer' } },
-    {
-      $group: {
-        _id: null,
-        totalCustomers: { $sum: 1 },
-        verifiedCustomers: {
-          $sum: { $cond: [{ $eq: ['$phoneVerified', true] }, 1, 0] }
+  const [
+    customerStats,
+    totalTailors,
+    verifiedTailors,
+    pendingTailors,
+    totalOrders,
+    activeOrders,
+    completedOrders,
+    revenueSummary
+  ] = await Promise.all([
+    User.aggregate<CustomerStats>([
+      { $match: { role: 'customer' } },
+      {
+        $group: {
+          _id: null,
+          totalCustomers: { $sum: 1 },
+          verifiedCustomers: {
+            $sum: { $cond: [{ $eq: ['$phoneVerified', true] }, 1, 0] }
+          }
         }
       }
-    }
+    ]),
+    SakhiProfile.countDocuments({}),
+    SakhiProfile.countDocuments({ isApproved: true }),
+    SakhiProfile.countDocuments({ applicationStatus: 'pending', isApproved: false }),
+    Order.countDocuments({}),
+    Order.countDocuments({ status: { $nin: ['completed', 'cancelled'] } }),
+    Order.countDocuments({ status: 'completed' }),
+    Order.aggregate<{ totalRevenue: number }>([
+      { $match: { status: 'completed' } },
+      { $group: { _id: null, totalRevenue: { $sum: '$totalAmount' } } }
+    ])
   ]);
-  const totalCustomers = customerStats?.totalCustomers ?? 0;
-  const verifiedCustomers = customerStats?.verifiedCustomers ?? 0;
-
-  const verifiedTailors = db.tailors.filter(t => t.isVerified);
-  const pendingTailors = db.tailors.filter(t => !t.isVerified);
-  const activeOrders = db.orders.filter(o => o.status !== 'completed' && o.status !== 'cancelled');
-  const completedOrders = db.orders.filter(o => o.status === 'completed');
-  const totalRevenue = db.orders.reduce((sum, o) => sum + (o.status === 'completed' ? o.price : 0), 0);
+  const totalCustomers = customerStats[0]?.totalCustomers ?? 0;
+  const verifiedCustomers = customerStats[0]?.verifiedCustomers ?? 0;
+  const totalRevenue = revenueSummary[0]?.totalRevenue ?? 0;
 
   res.set('Cache-Control', 'no-store');
   res.json({
@@ -135,14 +154,49 @@ adminRouter.get('/stats', async (_req: Request, res: Response) => {
       verifiedCustomerPercentage: totalCustomers === 0
         ? 0
         : Math.round((verifiedCustomers / totalCustomers) * 100),
-      totalTailors: db.tailors.length,
-      verifiedTailors: verifiedTailors.length,
-      pendingTailors: pendingTailors.length,
-      totalOrders: db.orders.length,
-      activeOrders: activeOrders.length,
-      completedOrders: completedOrders.length,
+      totalTailors,
+      verifiedTailors,
+      pendingTailors,
+      totalOrders,
+      activeOrders,
+      completedOrders,
       totalRevenue
     }
+  });
+});
+
+adminRouter.get('/users', async (req: Request, res: Response) => {
+  const input = z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(50)
+  }).parse(req.query);
+  const filter = { role: 'customer' };
+  const [users, total] = await Promise.all([
+    User.find(filter)
+      .select('name email phone phoneVerified village district state avatar role isActive isBlocked createdAt')
+      .sort({ createdAt: -1 })
+      .skip((input.page - 1) * input.limit)
+      .limit(input.limit)
+      .lean(),
+    User.countDocuments(filter)
+  ]);
+  res.json({
+    success: true,
+    data: users.map(user => ({
+      id: String(user._id),
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      isVerified: user.phoneVerified,
+      village: user.village || '',
+      district: user.district || '',
+      state: user.state || '',
+      avatar: user.avatar || '',
+      role: user.role,
+      isBlocked: user.isBlocked,
+      createdAt: user.createdAt
+    })),
+    pagination: { page: input.page, limit: input.limit, total, pages: Math.ceil(total / input.limit) }
   });
 });
 
@@ -150,19 +204,46 @@ adminRouter.get('/complaints', (_req: Request, res: Response) => {
   res.json({ success: true, count: db.complaints.length, data: db.complaints });
 });
 
-adminRouter.post('/users/:id/block', (req: Request, res: Response) => {
-  const { id } = req.params;
-  const { isBlocked } = req.body;
-  const user = db.users.find(item => item.id === id);
+adminRouter.post('/users/:id/block', async (req: Request, res: Response) => {
+  const { isBlocked } = z.object({ isBlocked: z.boolean() }).strict().parse(req.body);
+  const auth = (req as AuthenticatedRequest).auth!;
+  const user = await User.findOneAndUpdate(
+    { _id: req.params.id, role: 'customer' },
+    { $set: { isBlocked }, $inc: { tokenVersion: 1 } },
+    { new: true, runValidators: true }
+  ).select('name email phone phoneVerified village district state avatar role isActive isBlocked createdAt');
   if (!user) {
     return res.status(404).json({ success: false, message: 'User not found' });
   }
 
-  db.toggleUserBlock(id, Boolean(isBlocked));
+  await RefreshToken.updateMany(
+    { user: user._id, revokedAt: null },
+    { $set: { revokedAt: new Date() } }
+  );
+  await writeAudit({
+    actor: auth.userId,
+    action: isBlocked ? 'user.block' : 'user.unblock',
+    entity: 'User',
+    entityId: String(user._id),
+    ip: req.ip
+  });
   res.json({
     success: true,
-    message: `User ${user.name} ${Boolean(isBlocked) ? 'blocked' : 'unblocked'}`,
-    data: { ...user, isBlocked: Boolean(isBlocked) }
+    message: `User ${user.name} ${isBlocked ? 'blocked' : 'unblocked'}`,
+    data: {
+      id: String(user._id),
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      isVerified: user.phoneVerified,
+      village: user.village || '',
+      district: user.district || '',
+      state: user.state || '',
+      avatar: user.avatar || '',
+      role: user.role,
+      isBlocked: user.isBlocked,
+      createdAt: user.createdAt
+    }
   });
 });
 

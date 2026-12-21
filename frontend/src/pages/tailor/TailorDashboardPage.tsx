@@ -35,7 +35,8 @@ interface TailorDashboardPageProps {
 }
 
 export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
-  const { tailors, designs, orders, customRequests, updateOrderStatus, confirmCashPayment, updateTailorAvailability, updateTailorCapacity, updateTailorProfile, addTailorGalleryImage, deleteTailorGalleryImage, addDesign, updateDesignService, deleteDesign, submitQuoteOffer } = useData();
+  const { tailors, designs, orders, customRequests,   updateOrderStatus,
+  rejectOrder, confirmCashPayment, updateTailorAvailability, updateTailorCapacity, updateTailorProfile, addTailorGalleryImage, deleteTailorGalleryImage, addDesign, updateDesignService, deleteDesign, submitQuoteOffer } = useData();
   const { currentUser } = useAuth();
   const { lang, t } = useLanguage();
 
@@ -341,7 +342,8 @@ export const TailorDashboardPage: React.FC<TailorDashboardPageProps> = () => {
     setSavingOrderId(orderId);
     setOrderActionError('');
     try {
-      await updateOrderStatus(orderId, status, note);
+      if (status === 'requested') await rejectOrder(orderId);
+      else await updateOrderStatus(orderId, status, note);
     } catch (error) {
       setOrderActionError(error instanceof Error ? error.message : 'Order status could not be updated.');
     } finally {

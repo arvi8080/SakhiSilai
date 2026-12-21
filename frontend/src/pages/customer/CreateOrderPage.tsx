@@ -49,6 +49,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
   const [manualMeasurements, setManualMeasurements] = useState({ chest: '', waist: '', hip: '', length: '' });
   const [quote, setQuote] = useState<OrderPriceQuote | null>(null);
   const [quoteFailed, setQuoteFailed] = useState(false);
+  const [quoteErrorMessage, setQuoteErrorMessage] = useState('');
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteRetry, setQuoteRetry] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -69,12 +70,6 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
       .then(items => {
         if (!active) return;
         setServices(items);
-        const design = availableDesigns.find(item => item.id === preSelectedDesignId);
-        const recommended = design?.serviceId
-          || items.find(item => item.category.toLowerCase() === design?.categoryId.toLowerCase())?.id
-          || items[0]?.id
-          || '';
-        setServiceId(current => current || recommended);
       })
       .catch(() => {
         if (active) setServicesUnavailable(true);
@@ -86,11 +81,16 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
   }, [tailorId]);
 
   useEffect(() => {
-    if (!services.length) return;
     const design = availableDesigns.find(item => item.id === designId);
-    const recommended = design?.serviceId
-      || services.find(item => item.category.toLowerCase() === design?.categoryId.toLowerCase())?.id;
-    if (recommended)     setServiceId(recommended || '');
+    const compatible = design
+      ? services.filter(service => design.serviceId
+        ? service.id === design.serviceId
+        : service.category.toLowerCase() === design.categoryId.toLowerCase())
+      : services;
+    const recommended = design
+      ? compatible[0]?.id
+      : services[0]?.id;
+    setServiceId(current => compatible.some(service => service.id === current) ? current : recommended || '');
   }, [availableDesigns, designId, services]);
 
   useEffect(() => {
@@ -99,6 +99,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
       setQuote(null);
       setQuoteLoading(false);
       setQuoteFailed(false);
+      setQuoteErrorMessage('');
       return;
     }
 
@@ -107,6 +108,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
     setQuote(null);
     setQuoteLoading(true);
     setQuoteFailed(false);
+    setQuoteErrorMessage('');
     const timer = window.setTimeout(() => {
       fetchOrderQuoteApi({
         sakhiId: sakhi.id,
@@ -117,8 +119,11 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
         signal: controller.signal
       }).then(value => {
         if (!controller.signal.aborted && requestId.current === currentRequestId) setQuote(value);
-      }).catch(() => {
-        if (!controller.signal.aborted && requestId.current === currentRequestId) setQuoteFailed(true);
+      }).catch(error => {
+        if (!controller.signal.aborted && requestId.current === currentRequestId) {
+          setQuoteFailed(true);
+          setQuoteErrorMessage(error instanceof Error ? error.message : '');
+        }
       }).finally(() => {
         if (!controller.signal.aborted && requestId.current === currentRequestId) setQuoteLoading(false);
       });
@@ -139,7 +144,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
       ? Object.fromEntries(Object.entries(savedMeasurement).filter(([key]) => !['id', 'userId'].includes(key)))
       : Object.fromEntries(Object.entries(manualMeasurements).filter(([, value]) => value.trim()).map(([key, value]) => [key, Number(value)]));
     const payload: OrderPlacementInput = {
-      ...(serviceId ? { serviceId } : selectedDesign?.serviceId ? { serviceId: selectedDesign.serviceId } : {}),
+      ...(serviceId ? { serviceId } : {}),
       sakhiId: sakhi.id,
       deliveryPincode: pincode,
       deliveryAddress: address.trim(),
@@ -222,7 +227,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
               </select>
             </div>
           )}
-          {services.length > 0 && (
+          {compatibleServices.length > 0 && (
             <div>
               <label htmlFor="booking-service" className="mb-1 block text-sm font-semibold">{t('bookingStitchingService')}</label>
               <select id="booking-service" value={serviceId} onChange={event => setServiceId(event.target.value)} className="min-h-12 w-full rounded-xl border border-stone-300 bg-white px-3 text-base">
@@ -253,7 +258,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
             </dl>
           ) : quoteFailed ? (
             <div role="alert" aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">
-              <span>{t('bookingQuoteFailed')}</span>
+              <span>{t('bookingQuoteFailed')}{quoteErrorMessage ? `: ${quoteErrorMessage}` : ''}</span>
               <button type="button" onClick={() => setQuoteRetry(value => value + 1)} className="min-h-11 rounded-lg bg-white px-4 font-bold">{t('bookingRetry')}</button>
             </div>
           ) : servicesUnavailable && !selectedDesign ? (

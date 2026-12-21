@@ -22,7 +22,7 @@ The free Atlas tier has no application-managed automatic backup/restore guarante
    - Health: `/health`
    - Runtime: Node
 3. Set `NODE_ENV=production`.
-4. Set the environment variables in the table below. In particular, use `MONGO_URI` (not `MONGODB_URI`) and configure all three Firebase Admin credentials. Firebase Phone Auth does not use `OTP_PROVIDER`; `console` leaves the legacy backend SMS OTP route disabled in production. Configure Twilio or MSG91 only if you intentionally use that legacy route or another Twilio-backed notification feature. Secrets must be set in Render with sync disabled.
+4. Set the environment variables in the table below. In particular, use `MONGO_URI` (not `MONGODB_URI`) and configure all three Firebase Admin credentials. Firebase Phone Auth does not use `OTP_PROVIDER`; with `console`, phone-based password recovery and the legacy `POST /api/v1/auth/request-otp` route are disabled in production. Configure Twilio or MSG91 to enable password recovery by SMS. Secrets must be set in Render with sync disabled.
 5. Deploy and verify `/health` reports `db: true`.
 
 The Dockerfile is at [backend/Dockerfile](/C:/SakhiSilai/backend/Dockerfile). It is available for platforms that build container images. Render can use its native Node service settings as configured.
@@ -81,7 +81,7 @@ Set Vercel `VITE_API_URL` to `https://sakhisilai.onrender.com/api/v1`. The front
 | ALLOWED_ORIGINS | yes | Exact HTTP(S) frontend origins, comma-separated with no spaces or paths; production and current preview: `https://sakhisilai.vercel.app,https://sakhisilai-kp5h2qqke-arvindprajapatijan86-gmailcoms-projects.vercel.app` |
 | COMMISSION_PERCENT | yes | Staging value |
 | LOG_LEVEL | yes | Usually `info` |
-| OTP_PROVIDER | yes | `console` is sufficient for Firebase Phone Auth. The legacy backend `/request-otp` route returns 503 in production with `console`; select `twilio` or `msg91` only to enable that route. |
+| OTP_PROVIDER | yes | `console` is sufficient for Firebase Phone Auth, but password recovery and `POST /api/v1/auth/request-otp` return 503 in production. Select `twilio` or `msg91` and configure its credentials to enable SMS password recovery. |
 | TWILIO_ACCOUNT_SID | conditional | Twilio SID |
 | TWILIO_AUTH_TOKEN | conditional; secret | Twilio token |
 | TWILIO_FROM_NUMBER | conditional | Twilio SMS origin |

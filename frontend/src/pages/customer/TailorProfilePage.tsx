@@ -12,29 +12,28 @@ import {
   ArrowLeft,
   Sparkles,
   Bookmark,
-  MessageSquarePlus,
-  Check
+  MessageSquarePlus
 } from 'lucide-react';
 
 interface TailorProfilePageProps {
   tailorId: string;
-  setActiveTab: (tab: string) => void;
+  setActiveTab: (tab: string, details?: { orderId?: string }) => void;
   onBookDesign: (tailorId: string, designId?: string) => void;
 }
 
 export const TailorProfilePage: React.FC<TailorProfilePageProps> = ({ tailorId, setActiveTab, onBookDesign }) => {
-  const { tailors, designs, reviews, selectedVillage } = useData();
+  const { tailors, designs, reviews, selectedVillage, orders } = useData();
   const { lang } = useLanguage();
   const { isLoggedIn, setPendingRedirectTab, setPendingTailorId, setRedirectNotice } = useAuth();
 
   const [isSaved, setIsSaved] = useState(false);
-  const [showReviewModal, setShowReviewModal] = useState(false);
-  const [newRating, setNewRating] = useState(5);
-  const [newComment, setNewComment] = useState('');
 
   const tailor = tailors.find(t => t.id === tailorId) || tailors[0];
   const tailorDesigns = designs.filter(d => d.tailorId === tailor.id);
   const tailorReviews = reviews.filter(r => r.tailorId === tailor.id);
+  const eligibleOrders = orders.filter(order => order.tailorId === tailor.id
+    && order.status === 'completed'
+    && !tailorReviews.some(review => review.orderId === order.id));
   const isSameVillage = tailor.village.toLowerCase() === selectedVillage.toLowerCase();
 
   const handleSaveTailor = () => {
@@ -46,17 +45,6 @@ export const TailorProfilePage: React.FC<TailorProfilePageProps> = ({ tailorId, 
       return;
     }
     setIsSaved(!isSaved);
-  };
-
-  const handleWriteReviewClick = () => {
-    if (!isLoggedIn) {
-      setPendingRedirectTab('tailor_profile');
-      setPendingTailorId(tailor.id);
-      setRedirectNotice("🔐 समीक्षा (Review) लिखने के लिए कृपया पहले लॉगिन करें (Please sign in to write a review)");
-      setActiveTab('auth');
-      return;
-    }
-    setShowReviewModal(true);
   };
 
   return (
@@ -227,13 +215,20 @@ export const TailorProfilePage: React.FC<TailorProfilePageProps> = ({ tailorId, 
       <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="font-bold text-base text-stone-900">Customer Feedback ({tailorReviews.length})</h3>
-          <button
-            onClick={handleWriteReviewClick}
-            className="px-3.5 py-1.5 bg-pink-50 hover:bg-pink-100 text-[#E91E63] font-bold text-xs rounded-full border border-pink-200 transition flex items-center gap-1.5"
-          >
-            <MessageSquarePlus className="w-4 h-4" />
-            <span>{lang === 'hi' ? 'समीक्षा लिखें' : 'Write Review'}</span>
-          </button>
+          {eligibleOrders.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {eligibleOrders.map(order => (
+                <button
+                  key={order.id}
+                  onClick={() => setActiveTab('order_tracking', { orderId: order.id })}
+                  className="inline-flex items-center gap-1 rounded-full border border-pink-200 bg-pink-50 px-3 py-1.5 text-xs font-bold text-[#E91E63]"
+                >
+                  <MessageSquarePlus className="h-4 w-4" />
+                  {lang === 'hi' ? 'समीक्षा लिखें' : `Review ${order.orderNumber}`}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {tailorReviews.length === 0 ? (
@@ -243,7 +238,7 @@ export const TailorProfilePage: React.FC<TailorProfilePageProps> = ({ tailorId, 
             {tailorReviews.map(r => (
               <div key={r.id} className="bg-stone-50 p-3.5 rounded-2xl border border-stone-100 text-xs space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-stone-900">{r.customerName} ({r.customerVillage})</span>
+                  <span className="font-bold text-stone-900">{r.customerName}{r.customerVillage ? ` (${r.customerVillage})` : ''}</span>
                   <div className="flex items-center gap-0.5 text-amber-500 font-bold">
                     <Star className="w-3.5 h-3.5 fill-amber-400" />
                     <span>{r.rating}.0</span>
@@ -255,67 +250,10 @@ export const TailorProfilePage: React.FC<TailorProfilePageProps> = ({ tailorId, 
             ))}
           </div>
         )}
+        {eligibleOrders.length === 0 && (
+          <p className="text-xs text-stone-500">Feedback can be submitted from an eligible completed order.</p>
+        )}
       </div>
-
-      {/* WRITE REVIEW MODAL */}
-      {showReviewModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white p-6 rounded-3xl max-w-md w-full space-y-4 border border-pink-100 shadow-2xl animate-fade-in">
-            <h3 className="font-black text-lg text-[#2A1B3D]">
-              {lang === 'hi' ? `${tailor.name} के लिए समीक्षा लिखें` : `Write Review for ${tailor.name}`}
-            </h3>
-
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-stone-700">रेटिंग चुनें (Rating):</label>
-              <div className="flex gap-2">
-                {[1, 2, 3, 4, 5].map(star => (
-                  <button
-                    key={star}
-                    onClick={() => setNewRating(star)}
-                    className="p-1 text-2xl transition"
-                  >
-                    <Star className={`w-7 h-7 ${star <= newRating ? 'text-amber-400 fill-amber-400' : 'text-stone-300'}`} />
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="profileReviewComment" className="block text-xs font-bold text-stone-700">आपकी टिप्पणी (Your Comment):</label>
-              <textarea
-                id="profileReviewComment"
-                name="profileReviewComment"
-                rows={3}
-                value={newComment}
-                onChange={e => setNewComment(e.target.value)}
-                placeholder="बहुत बढ़िया सिलाई कार्य, सही समय पर मिला..."
-                className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3 text-xs font-medium focus:ring-2 focus:ring-[#E91E63] focus:outline-none"
-              ></textarea>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={() => setShowReviewModal(false)}
-                className="px-4 py-2 text-xs font-bold text-stone-600 hover:bg-stone-100 rounded-xl"
-              >
-                रद्द करें (Cancel)
-              </button>
-
-              <button
-                onClick={() => {
-                  setShowReviewModal(false);
-                  setNewComment('');
-                  alert('समीक्षा सफलतापूर्वक जमा की गई! (Review submitted successfully!)');
-                }}
-                className="px-5 py-2 bg-[#E91E63] text-white text-xs font-black rounded-xl shadow flex items-center gap-1"
-              >
-                <Check className="w-4 h-4" />
-                <span>जमा करें (Submit Review)</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

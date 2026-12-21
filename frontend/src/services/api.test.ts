@@ -3,6 +3,7 @@ import {
   API_BASE_URL,
   clearAccessToken,
   createApiOrder,
+  rejectApiOrder,
   fetchOrderableServicesApi,
   fetchSakhiServicesApi,
   fetchMyServicePricesApi,
@@ -12,11 +13,17 @@ import {
   fetchAdminServiceCatalogApi,
   saveAdminServiceCatalogApi,
   loginUserApi,
+  requestPasswordResetApi,
+  confirmPasswordResetApi,
   registerTailorApi,
   registerUserApi,
   setAccessToken,
   updateUserAvatarApi,
-  authenticatedFetch
+  authenticatedFetch,
+  fetchSakhiReviewsApi,
+  fetchAdminReviewsApi,
+  createReviewApi,
+  deleteReviewApi
 } from './api';
 
 afterEach(() => {
@@ -75,6 +82,140 @@ describe('email and password auth API paths', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ emailOrPhone: 'test@example.com', password: 'Test-Password-123' }),
       credentials: 'include'
+    });
+  });
+
+  describe('phone OTP password recovery API', () => {
+    it('requests a recovery code with a generic success response', async () => {
+      const responseData = {
+        success: true,
+        message: 'If an active account uses this number, a password reset code will be sent.',
+        requestId: '0123456789abcdef01234567',
+        expiresAt: '2026-10-10T12:05:00.000Z'
+      };
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(responseData), { status: 202 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(requestPasswordResetApi('+919876543210')).resolves.toEqual({
+        message: responseData.message,
+        requestId: responseData.requestId,
+        expiresAt: responseData.expiresAt
+      });
+      expect(fetchMock).toHaveBeenCalledWith(`${API_BASE_URL}/auth/password-reset/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '+919876543210' })
+      });
+    });
+
+    it('confirms the code and surfaces delivery or verification failures', async () => {
+      const input = {
+        phone: '+919876543210',
+        requestId: '0123456789abcdef01234567',
+        code: '123456',
+        newPassword: 'New-Password-Strong-123'
+      };
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, message: 'Password updated.' }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, message: 'SMS password recovery is unavailable.' }), { status: 503 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(confirmPasswordResetApi(input)).resolves.toEqual({ message: 'Password updated.' });
+      expect(fetchMock.mock.calls[0]).toEqual([
+        `${API_BASE_URL}/auth/password-reset/confirm`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input)
+        }
+      ]);
+      await expect(requestPasswordResetApi(input.phone)).rejects.toThrow('SMS password recovery is unavailable.');
+    });
+  });
+
+  describe('order lifecycle API', () => {
+    it('uses the dedicated tailor rejection endpoint and surfaces a rejected request', async () => {
+      setAccessToken('tailor-token');
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        success: true,
+        data: { _id: 'order-1', status: 'requested', sakhi: null }
+      }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(rejectApiOrder('order-1')).resolves.toMatchObject({
+        success: true,
+        data: { status: 'requested', sakhi: null }
+      });
+      expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/orders/order-1/reject`);
+      expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PATCH', credentials: 'include' });
+      expect(new Headers(fetchMock.mock.calls[0][1].headers).get('authorization')).toBe('Bearer tailor-token');
+    });
+  });
+
+  describe('persisted customer reviews API', () => {
+    const savedReview = {
+      id: 'review-id',
+      orderId: '0123456789abcdef01234567',
+      customerId: 'abcdef0123456789abcdef01',
+      customerName: 'Customer',
+      customerVillage: '',
+      tailorId: '1123456789abcdef01234567',
+      rating: 5,
+      comment: 'Great stitching.',
+      date: '2026-09-10'
+    };
+
+    it('loads public reviews from the server with normalized fields', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        success: true,
+        data: [savedReview]
+      }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(fetchSakhiReviewsApi(savedReview.tailorId)).resolves.toEqual([savedReview]);
+      expect(fetchMock).toHaveBeenCalledWith(
+        `${API_BASE_URL}/reviews/sakhi/${savedReview.tailorId}`,
+        { cache: 'no-store' }
+      );
+    });
+
+    it('creates feedback through authenticated API and returns saved rating summary', async () => {
+      setAccessToken('customer-token');
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        success: true,
+        data: { review: savedReview, rating: 4.5, ratingCount: 2 }
+      }), { status: 201 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(createReviewApi(savedReview.orderId, 5, savedReview.comment)).resolves.toEqual({
+        review: savedReview,
+        rating: 4.5,
+        ratingCount: 2
+      });
+      expect(fetchMock.mock.calls[0][1]).toMatchObject({
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({ orderId: savedReview.orderId, rating: 5, comment: savedReview.comment })
+      });
+    });
+
+    it('uses admin endpoints for review moderation and surfaces API failures', async () => {
+      setAccessToken('admin-token');
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: [savedReview] }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: { rating: 0, ratingCount: 0 } }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(fetchAdminReviewsApi()).resolves.toEqual([savedReview]);
+      await expect(deleteReviewApi(savedReview.id)).resolves.toEqual({ rating: 0, ratingCount: 0 });
+      expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/reviews/${savedReview.id}`);
+      expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'DELETE', credentials: 'include' });
+
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        success: false,
+        message: 'Review could not be removed'
+      }), { status: 500 })));
+      await expect(deleteReviewApi(savedReview.id)).rejects.toThrow('Review could not be removed');
     });
   });
 

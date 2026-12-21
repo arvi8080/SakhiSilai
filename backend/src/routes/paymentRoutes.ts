@@ -54,11 +54,12 @@ async function recordCapturedPayment(
   let result: { payment: InstanceType<typeof Payment>; order: InstanceType<typeof Order> } | undefined;
   try {
     await session.withTransaction(async () => {
-      const paymentStatus = intent.paymentMethod === 'partial_advance' ? 'advance_paid' : 'fully_paid';
       const currentOrder = await Order.findById(intent.orderId).session(session);
       if (!currentOrder || currentOrder.paymentMethod !== intent.paymentMethod || currentOrder.paymentStatus !== 'online_processing') {
         throw new Error('Order is no longer awaiting this online payment');
       }
+      const totalAmountPaise = Math.round(currentOrder.totalAmount * 100);
+      const paymentStatus = providerPayment.amount >= totalAmountPaise ? 'fully_paid' : 'advance_paid';
       const paymentData = {
         id: `pay_${randomUUID()}`,
         orderId: intent.orderId,

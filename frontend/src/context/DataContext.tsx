@@ -31,6 +31,7 @@ import {
   fetchCustomRequestsApi,
   createApiOrder,
   updateApiOrderStatus,
+  rejectApiOrder,
   createApiCustomRequest,
   submitApiQuoteOffer,
   acceptApiQuoteOffer,
@@ -52,10 +53,15 @@ import {
   deleteCategoryApi,
   addVillageApi,
   fetchComplaintsApi,
+  fetchAdminUsersApi,
   blockUserApi,
   resolveComplaintApi,
   confirmCashPaymentApi,
-  hasAccessToken
+  hasAccessToken,
+  fetchSakhiReviewsApi,
+  fetchAdminReviewsApi,
+  createReviewApi,
+  deleteReviewApi
 } from '../services/api';
 
 function mapServerOrderStatus(status: string): OrderStatus {
@@ -192,7 +198,9 @@ interface DataContextType {
   // Actions
   createOrder: (orderData: Omit<Partial<Order>, 'measurements'> & OrderPlacementInput, idempotencyKey?: string) => Promise<Order>;
   updateOrderPayment: (orderId: string, paymentStatus: Order['paymentStatus'], advancePaid: number) => void;
+  updateOrderPaymentMethod: (orderId: string, paymentMethod: Order['paymentMethod']) => void;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus, note?: string) => Promise<void>;
+  rejectOrder: (orderId: string) => Promise<void>;
   confirmCashPayment: (orderId: string) => Promise<void>;
   updateTailorAvailability: (tailorId: string, status: TailorAvailability) => Promise<void>;
   updateTailorCapacity: (tailorId: string, maxOrders: number) => void;
@@ -221,8 +229,8 @@ interface DataContextType {
   registerTailor: (tailorData: Omit<TailorProfile, 'id' | 'rating' | 'reviewCount' | 'completedOrdersCount' | 'currentActiveOrders' | 'joinedDate'>) => Promise<void>;
 
   saveMeasurement: (m: Omit<MeasurementProfile, 'id'>) => void;
-  addReview: (orderId: string, rating: number, comment: string) => void;
-  deleteReview: (reviewId: string) => void;
+  addReview: (orderId: string, rating: number, comment: string) => Promise<void>;
+  deleteReview: (reviewId: string) => Promise<void>;
   sendNotification: (n: Omit<SystemNotification, 'id' | 'timestamp' | 'isRead'>) => void;
   markNotificationRead: (id: string) => void;
 
@@ -359,15 +367,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
 
-        const [ordersData, requestsData, notificationsData] = await Promise.all([
+        const [ordersData, requestsData, notificationsData, adminUsersData] = await Promise.all([
           fetchOrdersApi(),
           fetchCustomRequestsApi(),
-          fetchNotificationsApi()
+          fetchNotificationsApi(),
+          currentUser.role === 'admin' ? fetchAdminUsersApi() : Promise.resolve(null)
         ]);
         if (!active) return;
         setOrders(Array.isArray(ordersData) ? ordersData.map(mapServerOrder) : []);
         setCustomRequests(Array.isArray(requestsData) ? requestsData : []);
         setNotifications(Array.isArray(notificationsData) ? notificationsData : []);
+        if (Array.isArray(adminUsersData)) setCustomers(adminUsersData);
 
         if (currentUser.role === 'admin') {
           const complaintsData = await fetchComplaintsApi();
@@ -397,6 +407,29 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       active = false;
     };
   }, [selectedState, selectedDistrict, selectedVillage, isLoggedIn, currentUser.id, currentUser.role]);
+
+  const reviewSakhiIds = [...new Set([
+    ...tailors.map(tailor => tailor.id),
+    ...orders.map(order => order.tailorId)
+  ].filter(Boolean))].sort().join(',');
+
+  useEffect(() => {
+    let active = true;
+    const loadReviews = async () => {
+      try {
+        const loadedReviews = isLoggedIn && currentUser.role === 'admin' && hasAccessToken()
+          ? await fetchAdminReviewsApi()
+          : reviewSakhiIds
+            ? (await Promise.all(reviewSakhiIds.split(',').map(fetchSakhiReviewsApi))).flat()
+            : [];
+        if (active) setReviews(loadedReviews);
+      } catch (error) {
+        console.error('Could not load persisted reviews:', error);
+      }
+    };
+    void loadReviews();
+    return () => { active = false; };
+  }, [currentUser.id, currentUser.role, isLoggedIn, reviewSakhiIds]);
 
   const setSelectedLocation = (state: string, district: string, village: string) => {
     setSelectedState(state);
@@ -515,8 +548,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return savedOrder;
   };
 
-  const updateOrderStatus = async (orderId: string, newStatus: OrderStatus, note?: string): Promise<void> => {
-    const result = await updateApiOrderStatus(orderId, newStatus, note);
+  const applyOrderStatusUpdate = (orderId: string, result: { success: boolean; message?: string; data: Record<string, unknown> }): void => {
     if (!result?.success || !result.data) {
       throw new Error(result?.message || 'Order status could not be updated. Please try again.');
     }
@@ -534,18 +566,46 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }];
         })
       : undefined;
+    const previousOrder = orders.find(order => order.id === orderId);
+    const releaseCapacity = Boolean(previousOrder && (
+      (previousOrder.status === 'assigned' && savedStatus === 'requested')
+      || (previousOrder.status !== 'cancelled' && savedStatus === 'cancelled')
+    ));
+    const releasedTailorId = releaseCapacity ? previousOrder?.tailorId : '';
     setOrders(previous => previous.map(order => order.id === orderId
       ? {
           ...order,
+          ...(order.status === 'assigned' && savedStatus === 'requested'
+            ? { tailorId: '', tailorName: '', tailorVillage: '', tailorPhone: '' }
+            : {}),
           status: savedStatus,
           updatedAt: String(result.data.updatedAt ?? new Date().toISOString()),
           ...(history ? { statusHistory: history } : {})
         }
       : order));
+    if (releasedTailorId) {
+      setTailors(previous => previous.map(tailor => tailor.id === releasedTailorId
+        ? { ...tailor, currentActiveOrders: Math.max(0, tailor.currentActiveOrders - 1) }
+        : tailor));
+    }
+  };
+
+  const updateOrderStatus = async (orderId: string, newStatus: OrderStatus, note?: string): Promise<void> => {
+    const result = await updateApiOrderStatus(orderId, newStatus, note);
+    applyOrderStatusUpdate(orderId, result);
+  };
+
+  const rejectOrder = async (orderId: string): Promise<void> => {
+    const result = await rejectApiOrder(orderId);
+    applyOrderStatusUpdate(orderId, result);
   };
 
   const updateOrderPayment = (orderId: string, paymentStatus: Order['paymentStatus'], advancePaid: number) => {
     setOrders(prev => prev.map(order => order.id === orderId ? { ...order, paymentStatus, advancePaid } : order));
+  };
+
+  const updateOrderPaymentMethod = (orderId: string, paymentMethod: Order['paymentMethod']) => {
+    setOrders(prev => prev.map(order => order.id === orderId ? { ...order, paymentMethod } : order));
   };
 
   const confirmCashPayment = async (orderId: string): Promise<void> => {
@@ -736,34 +796,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setMeasurements(prev => [newM, ...prev]);
   };
 
-  const addReview = (orderId: string, rating: number, comment: string) => {
+  const addReview = async (orderId: string, rating: number, comment: string) => {
     const targetOrd = orders.find(o => o.id === orderId);
-    if (!targetOrd) return;
+    if (!targetOrd) throw new Error('Order is not available for review.');
 
-    const newRev: Review = {
-      id: 'rev_' + Date.now(),
-      orderId,
-      customerId: targetOrd.customerId,
-      customerName: targetOrd.customerName,
-      customerVillage: targetOrd.customerVillage,
-      tailorId: targetOrd.tailorId,
-      rating,
-      comment,
-      date: new Date().toISOString().split('T')[0]
-    };
-
-    setReviews(prev => [newRev, ...prev]);
-
-    // Update order with rating
-    setOrders(prev => prev.map(o => (o.id === orderId ? { ...o, rating, reviewText: comment } : o)));
-
-    // Recalculate tailor rating average
-    const tailorReviews = [...reviews.filter(r => r.tailorId === targetOrd.tailorId), newRev];
-    const avg = tailorReviews.reduce((sum, r) => sum + r.rating, 0) / tailorReviews.length;
-
-    setTailors(prev =>
-      prev.map(t => (t.id === targetOrd.tailorId ? { ...t, rating: Number(avg.toFixed(1)), reviewCount: tailorReviews.length } : t))
-    );
+    const saved = await createReviewApi(orderId, rating, comment);
+    setReviews(prev => [saved.review, ...prev.filter(review => review.id !== saved.review.id)]);
+    setOrders(prev => prev.map(order => order.id === orderId
+      ? { ...order, rating: saved.review.rating, reviewText: saved.review.comment }
+      : order));
+    setTailors(prev => prev.map(tailor => tailor.id === saved.review.tailorId
+      ? { ...tailor, rating: saved.rating, reviewCount: saved.ratingCount }
+      : tailor));
   };
 
   const sendNotification = (n: Omit<SystemNotification, 'id' | 'timestamp' | 'isRead'>) => {
@@ -780,8 +824,15 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setNotifications(prev => prev.map(n => (n.id === id ? { ...n, isRead: true } : n)));
   };
 
-  const deleteReview = (reviewId: string) => {
+  const deleteReview = async (reviewId: string) => {
+    const removed = reviews.find(review => review.id === reviewId);
+    const summary = await deleteReviewApi(reviewId);
     setReviews(prev => prev.filter(r => r.id !== reviewId));
+    if (removed) {
+      setTailors(prev => prev.map(tailor => tailor.id === removed.tailorId
+        ? { ...tailor, rating: summary.rating, reviewCount: summary.ratingCount }
+        : tailor));
+    }
   };
 
   const toggleBlockUser = async (userId: string) => {
@@ -820,7 +871,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         createOrder,
         updateOrderPayment,
+        updateOrderPaymentMethod,
         updateOrderStatus,
+        rejectOrder,
         confirmCashPayment,
         updateTailorAvailability,
         updateTailorCapacity,

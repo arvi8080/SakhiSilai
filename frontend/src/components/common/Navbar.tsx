@@ -31,7 +31,7 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
               onClick={() => {
                 setIsMobileMenuOpen(false);
               }}
-              className="flex items-center gap-3 text-left"
+              className="flex items-center gap-2 sm:gap-3 text-left"
             >
               <div className="w-11 h-11 rounded-lg bg-[#24324A] flex items-center justify-center text-[#D89B24]">
                 <Scissors className="w-5 h-5 rotate-45" />
@@ -73,7 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
             </nav>
 
             {/* RIGHT SIDE ACTIONS */}
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-0 min-[360px]:gap-1 min-[400px]:gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={onToggleTheme}
@@ -95,14 +95,15 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
 
               {isLoggedIn ? (
                 <div className="flex items-center gap-2">
-                  <ProfilePhotoControl className="h-9 w-9" />
+                  <ProfilePhotoControl className="hidden h-9 w-9 sm:block" />
                   <button
                     onClick={() => setActiveTab(currentRole === 'tailor' ? 'tailor_dashboard' : 'dashboard')}
+                    aria-label={lang === 'hi' ? 'डैशबोर्ड' : 'Dashboard'}
                     className="flex items-center gap-1.5 bg-[#FFF1F6] hover:bg-[#FFE7F1] text-[#E91E63] px-3.5 py-1.5 rounded-full text-xs font-extrabold border border-pink-200 transition shadow-sm hover:shadow-md"
                   >
                     <LayoutDashboard className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">{currentUser?.name?.split(' ')[0]} ({currentRole})</span>
-                    <span className="sm:hidden">{lang === 'hi' ? 'डैशबोर्ड' : 'Dashboard'}</span>
+                    <span className="hidden min-[400px]:inline sm:hidden">{lang === 'hi' ? 'डैशबोर्ड' : 'Dashboard'}</span>
                   </button>
 
                   <button

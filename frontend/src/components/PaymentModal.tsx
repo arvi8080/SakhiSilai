@@ -37,6 +37,7 @@ interface PaymentModalProps {
   tailorName: string;
   initialMethod?: 'cod' | 'upi' | 'partial_advance';
   onPaymentSuccess?: (paymentRecord: any) => void;
+  onCashPaymentSelected?: () => void;
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
@@ -47,14 +48,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   amount,
   tailorName,
   initialMethod = 'upi',
-  onPaymentSuccess
+  onPaymentSuccess,
+  onCashPaymentSelected
 }) => {
   const [selectedMethod, setSelectedMethod] = useState<'cod' | 'upi' | 'partial_advance'>(initialMethod);
   const [isProcessing, setIsProcessing] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<any>(null);
   const [paymentError, setPaymentError] = useState('');
   const [cashPending, setCashPending] = useState(false);
-  const paymentIdempotencyKey = useRef(crypto.randomUUID());
+  const paymentIdempotencyKeys = useRef(new Map<string, string>());
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -119,6 +121,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       try {
         await selectCashPaymentApi(orderId);
         setCashPending(true);
+        onCashPaymentSelected?.();
       } catch (error) {
         setPaymentError(error instanceof Error ? error.message : 'Cash payment could not be selected.');
       } finally {
@@ -139,7 +142,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         });
       }
 
-      const result = await createRazorpayOrderApi(orderId, selectedMethod, paymentIdempotencyKey.current);
+      let idempotencyKey = paymentIdempotencyKeys.current.get(selectedMethod);
+      if (!idempotencyKey) {
+        idempotencyKey = crypto.randomUUID();
+        paymentIdempotencyKeys.current.set(selectedMethod, idempotencyKey);
+      }
+      const result = await createRazorpayOrderApi(orderId, selectedMethod, idempotencyKey);
       if (!window.Razorpay) throw new Error('Secure payment checkout is unavailable.');
 
       const checkout = new window.Razorpay({

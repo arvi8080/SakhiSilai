@@ -82,7 +82,7 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
 
   app.use((req, res, next) => {
     const match = req.path.match(/\/(?:orders|sakhis|payouts|payments|users|complaints|tailors)\/([^/?]+)(?:\/|$)/i);
-    const staticSegments = new Set(['earnings', 'me', 'generate', 'offered', 'all', 'nearby', 'designs', 'availability', 'applications', 'quote']);
+    const staticSegments = new Set(['earnings', 'me', 'generate', 'offered', 'all', 'nearby', 'designs', 'availability', 'applications', 'quote', 'razorpay']);
     if (match && !staticSegments.has(match[1].toLowerCase()) && !mongoose.isValidObjectId(match[1])) {
       res.status(400).json({ success: false, message: 'Invalid id.', code: 'INVALID_ID' });
       return;
@@ -176,7 +176,7 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
   app.use('/api/v1/notifications', requireAuth, notificationRouter);
   app.use('/api/v1/admin', requireAuth, requireRole('admin'), adminRouter);
   app.use('/api/v1/payments', paymentRouter);
-  app.use('/api/v1/reviews', requireAuth, reviewRouter);
+  app.use('/api/v1/reviews', reviewRouter);
   app.use('/api/v1/payouts', payoutRouter);
   app.use('/api/v1/sakhis', sakhiRouter);
   app.use('/api/v1/waitlist', waitlistRouter);

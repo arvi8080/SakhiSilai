@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { jest } from '@jest/globals';
 import { createApp } from '../app.js';
-import { issueAccessToken, hashPassword } from '../middleware/auth.js';
+import { issueAccessToken, hashPassword, verifyPassword } from '../middleware/auth.js';
 import { User } from '../models/User.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
 import { Service } from '../models/Domain.js';
@@ -140,12 +140,91 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(await Order.countDocuments()).toBe(count);
   });
 
+  test('order creation is idempotent and rejects key reuse with a changed payload', async () => {
+    const body = {
+      serviceId: String(service._id),
+      sakhiId: String(approvedProfile._id),
+      deliveryPincode: '226301',
+      items: [{ quantity: 2 }],
+      measurements: { chest: 36 },
+      fabricProvidedBy: 'customer',
+      deadline: new Date(Date.now() + 86400000).toISOString(),
+      deliveryAddress: 'Test address'
+    };
+    const key = 'order-retry-key-123456';
+    const beforeCount = await Order.countDocuments();
+    const [first, retry] = await Promise.all([
+      request(app).post('/api/v1/orders').set(auth(customerAToken)).set('Idempotency-Key', key).send(body),
+      request(app).post('/api/v1/orders').set(auth(customerAToken)).set('Idempotency-Key', key).send(body)
+    ]);
+    expect([first.status, retry.status].sort()).toEqual([200, 201]);
+    expect(first.body.data._id).toBe(retry.body.data._id);
+    expect(first.body.data.deliveryAddress).toBe(body.deliveryAddress);
+    expect(retry.body.data.deliveryAddress).toBe(body.deliveryAddress);
+    expect(await Order.countDocuments()).toBe(beforeCount + 1);
+    const stored = await Order.findById(first.body.data._id).select('+idempotencyFingerprint');
+    expect(stored!.idempotencyKey).toBe(key);
+    expect(stored!.idempotencyFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.text + retry.text).not.toContain('idempotencyFingerprint');
+
+    const conflict = await request(app)
+      .post('/api/v1/orders')
+      .set(auth(customerAToken))
+      .set('Idempotency-Key', key)
+      .send({ ...body, items: [{ quantity: 3 }] });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+    expect((await request(app).post('/api/v1/orders').set(auth(customerAToken)).set('Idempotency-Key', 'bad key').send(body)).status).toBe(400);
+    expect(await Order.countDocuments()).toBe(beforeCount + 1);
+  });
+
+  test('weekly capacity is reserved atomically when orders race', async () => {
+    const weekStart = new Date();
+    weekStart.setUTCHours(0, 0, 0, 0);
+    weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+    const profileBefore = await SakhiProfile.findById(approvedProfile._id).lean();
+    const originalCount = profileBefore!.reservationWeekStart?.getTime() === weekStart.getTime()
+      ? Number(profileBefore!.reservedCount) || 0
+      : 0;
+    let successfulReservations = 0;
+    await SakhiProfile.updateOne({ _id: approvedProfile._id }, {
+      $set: { capacityPerWeek: 1, reservationWeekStart: weekStart, reservedCount: 0 }
+    });
+    try {
+      const body = {
+        serviceId: String(service._id),
+        sakhiId: String(approvedProfile._id),
+        deliveryPincode: '226301',
+        items: [{ quantity: 1 }],
+        measurements: { chest: 36 },
+        fabricProvidedBy: 'customer',
+        deadline: new Date(Date.now() + 86400000).toISOString(),
+        deliveryAddress: 'Race test address'
+      };
+      const beforeCount = await Order.countDocuments();
+      const responses = await Promise.all([
+        request(app).post('/api/v1/orders').set(auth(customerAToken)).send(body),
+        request(app).post('/api/v1/orders').set(auth(customerBToken)).send(body)
+      ]);
+      successfulReservations = responses.filter(response => response.status === 201).length;
+      expect(responses.map(response => response.status).sort()).toEqual([201, 409]);
+      expect(await Order.countDocuments()).toBe(beforeCount + 1);
+      const stored = await SakhiProfile.findById(approvedProfile._id).lean();
+      expect(stored!.reservedCount).toBe(1);
+      expect(stored!.reservationWeekStart?.getTime()).toBe(weekStart.getTime());
+    } finally {
+      await SakhiProfile.updateOne({ _id: approvedProfile._id }, {
+        $set: { capacityPerWeek: 1000, reservedCount: originalCount + successfulReservations }
+      });
+    }
+  });
+
   test('2 IDOR returns 404 and customer list is isolated', async () => {
     const created = await createOrder();
     const id = created._id;
     expect((await request(app).get(`/api/v1/orders/${id}`).set(auth(customerBToken))).status).toBe(404);
     expect((await request(app).patch(`/api/v1/orders/${id}/status`).set(auth(customerBToken)).send({ status: 'cancelled' })).status).toBe(404);
-    expect((await request(app).post('/api/v1/reviews').set(auth(customerBToken)).send({ orderId: id, rating: 5 })).status).toBe(404);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerBToken)).send({ orderId: id, rating: 5, comment: 'Great stitching.' })).status).toBe(404);
     const list = await request(app).get('/api/v1/orders').set(auth(customerBToken));
     expect(list.status).toBe(200);
     expect(list.body.data).toEqual([]);
@@ -161,6 +240,83 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     }
     const cancelled = await request(app).patch(`/api/v1/orders/${created._id}/cancel`).set(auth(customerAToken)).send({});
     expect(cancelled.status).toBe(200);
+  });
+
+  test('tailor rejection releases the reservation and cancellation races cannot overwrite acceptance', async () => {
+    const rejectedOrder = await createOrder();
+    const beforeReject = await SakhiProfile.findById(approvedProfile._id).lean();
+    const rejected = await request(app)
+      .patch(`/api/v1/orders/${rejectedOrder._id}/reject`)
+      .set(auth(sakhiToken));
+    expect(rejected.status).toBe(200);
+    expect(rejected.body.data.status).toBe('requested');
+    expect(rejected.body.data.sakhi).toBeNull();
+    expect((await Order.findById(rejectedOrder._id))!.status).toBe('requested');
+    expect((await SakhiProfile.findById(approvedProfile._id))!.reservedCount).toBe(beforeReject!.reservedCount - 1);
+
+    const cancelledOrder = await createOrder();
+    const beforeCancel = await SakhiProfile.findById(approvedProfile._id).lean();
+    const cancelled = await request(app)
+      .patch(`/api/v1/orders/${cancelledOrder._id}/cancel`)
+      .set(auth(customerAToken))
+      .send({});
+    expect(cancelled.status).toBe(200);
+    expect((await SakhiProfile.findById(approvedProfile._id))!.reservedCount).toBe(beforeCancel!.reservedCount - 1);
+
+    const racedOrder = await createOrder();
+    const responses = await Promise.all([
+      request(app).patch(`/api/v1/orders/${racedOrder._id}/accept`).set(auth(sakhiToken)),
+      request(app).patch(`/api/v1/orders/${racedOrder._id}/cancel`).set(auth(customerAToken)).send({})
+    ]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
+    const persisted = await Order.findById(racedOrder._id);
+    expect(['accepted', 'cancelled']).toContain(persisted!.status);
+    const profile = await SakhiProfile.findById(approvedProfile._id);
+    expect(profile!.reservedCount).toBeLessThanOrEqual(beforeReject!.reservedCount);
+  });
+
+  test('admin assignment checks service area and preserves the approved price', async () => {
+    const created = await createOrder();
+    const weekStart = new Date();
+    weekStart.setUTCHours(0, 0, 0, 0);
+    weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+    await Order.updateOne({ _id: created._id }, { $set: { status: 'requested', sakhi: null } });
+    await SakhiProfile.updateOne({
+      _id: approvedProfile._id,
+      reservationWeekStart: weekStart,
+      reservedCount: { $gt: 0 }
+    }, { $inc: { reservedCount: -1 } });
+
+    const originalProfile = await SakhiProfile.findById(anotherProfile._id).lean();
+    const originalPrice = await SakhiServicePrice.findOne({ sakhi: anotherSakhi._id, service: service._id }).lean();
+    const baselineReserved = originalProfile!.reservationWeekStart?.getTime() === weekStart.getTime()
+      ? Number(originalProfile!.reservedCount) || 0
+      : 0;
+    try {
+      await SakhiProfile.updateOne({ _id: anotherProfile._id }, { $set: { servicePincodes: [] } });
+      const outsideArea = await assign(created._id, String(anotherProfile._id));
+      expect(outsideArea.status).toBe(400);
+      expect(outsideArea.body.code).toBe('SAKHI_PINCODE_MISMATCH');
+
+      await SakhiProfile.updateOne({ _id: anotherProfile._id }, { $set: { servicePincodes: ['226301'] } });
+      await SakhiServicePrice.updateOne({ _id: originalPrice!._id }, { $set: { price: 400 } });
+      const changedPrice = await assign(created._id, String(anotherProfile._id));
+      expect(changedPrice.status).toBe(409);
+      expect(changedPrice.body.code).toBe('ORDER_PRICE_MISMATCH');
+      expect((await SakhiProfile.findById(anotherProfile._id))!.reservedCount).toBe(baselineReserved);
+
+      await SakhiServicePrice.updateOne({ _id: originalPrice!._id }, { $set: { price: 300 } });
+      const validAssignment = await assign(created._id, String(anotherProfile._id));
+      expect(validAssignment.status).toBe(200);
+      expect(validAssignment.body.data.status).toBe('assigned');
+      expect((await Order.findById(created._id))!.sakhi).toEqual(anotherProfile._id);
+      expect((await SakhiProfile.findById(anotherProfile._id))!.reservedCount).toBe(baselineReserved + 1);
+    } finally {
+      await SakhiProfile.updateOne({ _id: anotherProfile._id }, {
+        $set: { servicePincodes: originalProfile!.servicePincodes, capacityPerWeek: originalProfile!.capacityPerWeek }
+      });
+      if (originalPrice) await SakhiServicePrice.updateOne({ _id: originalPrice._id }, { $set: { price: originalPrice.price } });
+    }
   });
 
   test('4 customer and Sakhi cannot use admin routes', async () => {
@@ -187,7 +343,10 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect((await request(app).get(`/api/v1/orders/${created._id}`).set(auth(anotherSakhiToken))).status).toBe(404);
 
     expect((await request(app).patch(`/api/v1/orders/${created._id}/accept`).set(auth(sakhiToken))).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'fabric_received' })).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'cutting_started' })).status).toBe(200);
     expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'stitching' })).status).toBe(200);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'quality_check' })).status).toBe(200);
     expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'ready' })).status).toBe(200);
     expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(sakhiToken)).send({ status: 'delivered' })).status).toBe(200);
     expect((await request(app).patch(`/api/v1/orders/${created._id}/status`).set(auth(customerAToken)).send({ status: 'completed' })).status).toBe(200);
@@ -200,10 +359,12 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     const created = await createOrder();
     await assign(created._id, String(approvedProfile._id));
     const customerGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(customerAToken));
+    expect(customerGet.body.data.deliveryAddress).toBe('Test address');
     for (const field of ['commissionPercent', 'commissionAmount', 'sakhiAmount', 'payout']) expect(customerGet.text).not.toContain(field);
     expect(customerGet.body.data).not.toHaveProperty('sakhiPhone');
     expect(customerGet.body.data).not.toHaveProperty('sakhiAddress');
     const sakhiGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(sakhiToken));
+    expect(sakhiGet.body.data).not.toHaveProperty('deliveryAddress');
     expect(sakhiGet.body.data.sakhiAmount).toBe((await Order.findById(created._id))!.sakhiAmount);
     for (const field of ['commissionAmount', 'commissionPercent', 'advancePaid']) expect(sakhiGet.text).not.toContain(field);
     const adminGet = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(adminToken));
@@ -214,6 +375,8 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     const acceptedOrder = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(customerAToken));
     expect(acceptedOrder.body.data.sakhiPhone).toBe(sakhi.phone);
     expect(acceptedOrder.body.data.sakhiAddress).toBe('123 Sakhi Lane, Mohanlalganj, Lucknow');
+    const acceptedTailorOrder = await request(app).get(`/api/v1/orders/${created._id}`).set(auth(sakhiToken));
+    expect(acceptedTailorOrder.body.data.deliveryAddress).toBe('Test address');
   });
 
   test('7 payout only once and earnings', async () => {
@@ -244,16 +407,116 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
   test('8 reviews: owner, completion, one per order and rating', async () => {
     const created = await createOrder();
     await assign(created._id, String(approvedProfile._id));
-    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 5 })).status).toBe(409);
-    expect((await request(app).post('/api/v1/reviews').set(auth(customerBToken)).send({ orderId: created._id, rating: 5 })).status).toBe(404);
+    expect((await request(app).post('/api/v1/reviews').send({
+      orderId: created._id, rating: 5, comment: 'Good fit.'
+    })).status).toBe(401);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({
+      orderId: created._id, rating: 5, comment: 'Good fit.'
+    })).status).toBe(409);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerBToken)).send({
+      orderId: created._id, rating: 5, comment: 'Good fit.'
+    })).status).toBe(404);
     await Order.findByIdAndUpdate(created._id, { $set: { status: 'completed' } });
-    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 6 })).status).toBe(400);
-    const first = await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 5 });
-    if (first.status !== 201) console.log('review response', first.status, first.body);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({
+      orderId: created._id, rating: 6, comment: 'Good fit.'
+    })).status).toBe(400);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({
+      orderId: created._id, rating: 5, comment: '   '
+    })).status).toBe(400);
+    const first = await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({
+      orderId: created._id, rating: 5, comment: 'Great fit and stitching.'
+    });
     expect(first.status).toBe(201);
-    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: created._id, rating: 4 })).status).toBe(409);
+    expect(first.body.data.review).toMatchObject({
+      orderId: String(created._id),
+      customerId: String(customerA._id),
+      customerName: 'Customer A',
+      tailorId: String(approvedProfile._id),
+      rating: 5,
+      comment: 'Great fit and stitching.'
+    });
+    expect(await Review.countDocuments({ order: created._id })).toBe(1);
+    const publicReviews = await request(app).get(`/api/v1/reviews/sakhi/${approvedProfile._id}`);
+    expect(publicReviews.status).toBe(200);
+    expect(publicReviews.body.data).toHaveLength(1);
+    expect(publicReviews.body.data[0].id).toBe(first.body.data.review.id);
+    expect((await request(app).get('/api/v1/reviews/admin').set(auth(customerAToken))).status).toBe(403);
+    expect((await request(app).get('/api/v1/reviews/admin').set(auth(adminToken))).body.data).toHaveLength(1);
+    expect((await request(app).delete(`/api/v1/reviews/${first.body.data.review.id}`).set(auth(customerAToken))).status).toBe(403);
     const profile = await SakhiProfile.findById(approvedProfile._id);
-    expect(profile!.ratingCount).toBeGreaterThanOrEqual(1);
+    expect(profile!.ratingCount).toBe(1);
+    expect(profile!.rating).toBe(5);
+    expect((await request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({
+      orderId: created._id, rating: 4, comment: 'Duplicate review.'
+    })).status).toBe(409);
+
+    expect((await request(app).delete(`/api/v1/reviews/${first.body.data.review.id}`).set(auth(adminToken))).status).toBe(200);
+    expect(await Review.countDocuments({ order: created._id })).toBe(0);
+    const afterRemoval = await SakhiProfile.findById(approvedProfile._id);
+    expect(afterRemoval!.ratingCount).toBe(0);
+    expect(afterRemoval!.rating).toBe(0);
+  });
+
+  test('cash receipt requires an authorized Sakhi and a handed-over order', async () => {
+    const created = await createOrder();
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/cash-payment`)).status).toBe(401);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/cash-payment`).set(auth(customerAToken))).status).toBe(403);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/cash-payment`).set(auth(anotherSakhiToken))).status).toBe(409);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/cash-payment`).set(auth(sakhiToken))).status).toBe(409);
+    expect((await Order.findById(created._id))!.paymentStatus).toBe('cash_pending');
+
+    await request(app).patch(`/api/v1/orders/${created._id}/accept`).set(auth(sakhiToken));
+    for (const status of ['fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered']) {
+      const response = await request(app)
+        .patch(`/api/v1/orders/${created._id}/status`)
+        .set(auth(sakhiToken))
+        .send({ status });
+      expect(response.status).toBe(200);
+    }
+
+    const confirmation = await request(app)
+      .patch(`/api/v1/orders/${created._id}/cash-payment`)
+      .set(auth(sakhiToken));
+    expect(confirmation.status).toBe(200);
+    expect(confirmation.body.data).toMatchObject({
+      status: 'delivered',
+      paymentStatus: 'cash_received'
+    });
+    const savedOrder = await Order.findById(created._id);
+    expect(savedOrder!.cashReceivedAt).toBeInstanceOf(Date);
+    expect(String(savedOrder!.cashReceivedBy)).toBe(String(sakhi._id));
+    expect(savedOrder!.cashReceivedAmount).toBe(savedOrder!.totalAmount);
+    expect((await request(app).patch(`/api/v1/orders/${created._id}/cash-payment`).set(auth(sakhiToken))).status).toBe(409);
+
+    const advanceOrder = await createOrder();
+    const advanceSaved = await Order.findByIdAndUpdate(advanceOrder._id, {
+      $set: { status: 'delivered', paymentMethod: 'partial_advance', paymentStatus: 'advance_paid', advancePaid: 200 }
+    }, { new: true });
+    const advanceCash = await request(app)
+      .patch(`/api/v1/orders/${advanceOrder._id}/cash-payment`)
+      .set(auth(sakhiToken));
+    expect(advanceCash.status).toBe(200);
+    expect((await Order.findById(advanceOrder._id))!.cashReceivedAmount)
+      .toBe(Math.max(0, Math.round((advanceSaved!.totalAmount - advanceSaved!.advancePaid) * 100) / 100));
+  });
+
+  test('online payment does not report success when Razorpay is disabled', async () => {
+    const previousEnabled = process.env.RAZORPAY_ENABLED;
+    process.env.RAZORPAY_ENABLED = 'false';
+    try {
+      const created = await createOrder();
+      expect((await request(app).post('/api/v1/payments/razorpay/orders').send({ orderId: created._id })).status).toBe(401);
+      const response = await request(app)
+        .post('/api/v1/payments/razorpay/orders')
+        .set(auth(customerAToken))
+        .set('Idempotency-Key', 'payment-key-12345678')
+        .send({ orderId: created._id, paymentMethod: 'upi' });
+      expect(response.status).toBe(503);
+      expect((await Order.findById(created._id))!.paymentStatus).toBe('cash_pending');
+    } finally {
+      if (previousEnabled === undefined) delete process.env.RAZORPAY_ENABLED;
+      else process.env.RAZORPAY_ENABLED = previousEnabled;
+    }
   });
 
   test('9 blocked token and tokenVersion; refresh reuse tested if configured', async () => {
@@ -373,6 +636,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(known.status).toBe(202);
     expect(unknown.status).toBe(202);
     expect(known.body.message).toBe(unknown.body.message);
+    expect(known.body).not.toHaveProperty('devCode');
 
     const wrongReq = await request(app).post('/api/v1/auth/request-otp').send({ phone: '+919999900098', purpose: 'login' });
     expect(wrongReq.status).toBe(202);
@@ -424,6 +688,164 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(sendSpy.mock.calls.length).toBe(before);
     sendSpy.mockRestore();
   }, 15000);
+
+  test('password reset uses phone OTP, updates the password, clears lockout and revokes sessions', async () => {
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => {
+      sent.set(phone, code);
+    });
+    const phone = '+919999800010';
+    const originalPassword = 'Old-Password-Valid-111';
+    const newPassword = 'New-Password-Strong-222';
+    try {
+      const user = await User.create({
+        name: 'Recovery Customer',
+        phone,
+        role: 'customer',
+        isActive: true,
+        passwordHash: await hashPassword(originalPassword)
+      });
+      const login = await request(app).post('/api/v1/auth/login').send({
+        emailOrPhone: phone,
+        password: originalPassword
+      });
+      expect(login.status).toBe(200);
+      await User.findByIdAndUpdate(user._id, {
+        $set: { failedLoginAttempts: 5, lockUntil: new Date(Date.now() + 60_000) }
+      });
+
+      const known = await request(app).post('/api/v1/auth/password-reset/request').send({ phone: phone.slice(3) });
+      const unknown = await request(app).post('/api/v1/auth/password-reset/request').send({ phone: '+919999800011' });
+      expect(known.status).toBe(202);
+      expect(unknown.status).toBe(202);
+      expect(known.body.message).toBe(unknown.body.message);
+      expect(known.body.requestId).toMatch(/^[a-f0-9]{24}$/i);
+      expect(known.body).not.toHaveProperty('devCode');
+      expect(unknown.body).not.toHaveProperty('devCode');
+      expect(sent.has('+919999800010')).toBe(true);
+      expect(sent.has('+919999800011')).toBe(false);
+
+      const otp = sent.get(phone)!;
+      const wrongCode = String((Number(otp) + 1) % 1_000_000).padStart(6, '0');
+      const wrong = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+        requestId: known.body.requestId,
+        phone,
+        code: wrongCode,
+        newPassword
+      });
+      expect(wrong.status).toBe(400);
+
+      const simultaneousResets = await Promise.all([
+        request(app).post('/api/v1/auth/password-reset/confirm').send({
+          requestId: known.body.requestId,
+          phone,
+          code: otp,
+          newPassword
+        }),
+        request(app).post('/api/v1/auth/password-reset/confirm').send({
+          requestId: known.body.requestId,
+          phone,
+          code: otp,
+          newPassword
+        })
+      ]);
+      expect(simultaneousResets.map(response => response.status).sort()).toEqual([200, 400]);
+      expect(await request(app).get('/api/v1/auth/me').set(auth(login.body.accessToken)).then(result => result.status)).toBe(401);
+      expect(await RefreshToken.countDocuments({ user: user._id, revokedAt: null })).toBe(0);
+      expect(await RefreshToken.countDocuments({ user: user._id, revokedAt: { $ne: null } })).toBe(1);
+
+      const stored = await User.findById(user._id).select('+passwordHash +failedLoginAttempts +lockUntil +tokenVersion');
+      expect(await verifyPassword(newPassword, stored!.passwordHash!)).toBe(true);
+      expect(await verifyPassword(originalPassword, stored!.passwordHash!)).toBe(false);
+      expect(stored!.failedLoginAttempts).toBe(0);
+      expect(stored!.lockUntil).toBeUndefined();
+      expect(stored!.tokenVersion).toBe(1);
+
+      const reused = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+        requestId: known.body.requestId,
+        phone,
+        code: otp,
+        newPassword: originalPassword
+      });
+      expect(reused.status).toBe(400);
+      expect((await request(app).post('/api/v1/auth/login').send({ emailOrPhone: phone, password: newPassword })).status).toBe(200);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  }, 30000);
+
+  test('password reset requires its own live OTP, enforces password strength and rate limits', async () => {
+    const sent = new Map<string, string>();
+    const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async (phone: string, code: string) => {
+      sent.set(phone, code);
+    });
+    const phone = '+919999800012';
+    const originalPassword = 'Old-Password-Valid-333';
+    const newPassword = 'New-Password-Strong-444';
+    const oldNodeEnv = process.env.NODE_ENV;
+    const oldOtpProvider = process.env.OTP_PROVIDER;
+    try {
+      const user = await User.create({
+        name: 'Second Recovery Customer',
+        phone,
+        role: 'customer',
+        isActive: true,
+        passwordHash: await hashPassword(originalPassword)
+      });
+
+      const loginOtp = await request(app).post('/api/v1/auth/request-otp').send({ phone, purpose: 'login' });
+      const wrongPurpose = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+        requestId: loginOtp.body.requestId,
+        phone,
+        code: sent.get(phone),
+        newPassword
+      });
+      expect(wrongPurpose.status).toBe(400);
+      expect((await OtpRequest.findById(loginOtp.body.requestId))!.usedAt ?? null).toBeNull();
+
+      let resetRequest;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        resetRequest = await request(app).post('/api/v1/auth/password-reset/request').send({ phone });
+        expect(resetRequest.status).toBe(202);
+      }
+      const limited = await request(app).post('/api/v1/auth/password-reset/request').send({ phone });
+      expect(limited.status).toBe(429);
+
+      const otp = sent.get(phone)!;
+      const shortPassword = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+        requestId: resetRequest!.body.requestId,
+        phone,
+        code: otp,
+        newPassword: 'weak'
+      });
+      expect(shortPassword.status).toBe(400);
+      await OtpRequest.updateOne(
+        { _id: resetRequest!.body.requestId },
+        { $set: { expiresAt: new Date(Date.now() - 1_000) } }
+      );
+      const expired = await request(app).post('/api/v1/auth/password-reset/confirm').send({
+        requestId: resetRequest!.body.requestId,
+        phone,
+        code: otp,
+        newPassword
+      });
+      expect(expired.status).toBe(400);
+      expect(await verifyPassword(originalPassword, (await User.findById(user._id).select('+passwordHash'))!.passwordHash!)).toBe(true);
+
+      process.env.NODE_ENV = 'production';
+      process.env.OTP_PROVIDER = 'console';
+      const unavailable = await request(app).post('/api/v1/auth/password-reset/request').send({ phone });
+      const unavailableUnknown = await request(app).post('/api/v1/auth/password-reset/request').send({ phone: '+919999800013' });
+      expect(unavailable.status).toBe(503);
+      expect(unavailable.body.code).toBe('OTP_DELIVERY_UNAVAILABLE');
+      expect(unavailableUnknown.status).toBe(503);
+      expect(unavailableUnknown.body.message).toBe(unavailable.body.message);
+    } finally {
+      process.env.NODE_ENV = oldNodeEnv;
+      process.env.OTP_PROVIDER = oldOtpProvider;
+      sendSpy.mockRestore();
+    }
+  }, 30000);
 
   test('11 OTP rate limits', async () => {
     const sendSpy = jest.spyOn(otpService, 'send').mockImplementation(async () => {});
@@ -516,8 +938,11 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
             .patch(`/api/v1/orders/${created._id}/status`)
             .set(auth(tokens[role]))
             .send({ status: target });
-          const expected = allowed[from]?.[target]?.includes(role) ? 200 : 409;
+          const expected = target === 'assigned'
+            ? 400
+            : allowed[from]?.[target]?.includes(role) ? 200 : 409;
           expect(response.status).toBe(expected);
+          if (target === 'assigned') expect(response.body.code).toBe('ASSIGNMENT_REQUIRED');
         }
       }
     }
@@ -534,8 +959,8 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     await assign(reviewed._id, String(approvedProfile._id));
     await Order.findByIdAndUpdate(reviewed._id, { $set: { status: 'completed' } });
     const reviews = await Promise.all([
-      request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: reviewed._id, rating: 5 }),
-      request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: reviewed._id, rating: 5 })
+      request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: reviewed._id, rating: 5, comment: 'Good fit.' }),
+      request(app).post('/api/v1/reviews').set(auth(customerAToken)).send({ orderId: reviewed._id, rating: 5, comment: 'Good fit.' })
     ]);
     expect(reviews.map(response => response.status).sort()).toEqual([201, 409]);
   }, 120000);
@@ -819,6 +1244,92 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       ...payload,
       serviceId: '111111111111111111111111'
     })).status).toBe(404);
+  });
+
+  test('Sakhi availability and weekly capacity are respected by discovery and booking', async () => {
+    const original = await SakhiProfile.findById(approvedProfile._id).lean();
+    expect(original).toBeTruthy();
+    try {
+      const unavailable = await request(app)
+        .patch('/api/v1/sakhis/me')
+        .set(auth(sakhiToken))
+        .send({ availability: 'unavailable' });
+      expect(unavailable.status).toBe(200);
+      expect((await SakhiProfile.findById(approvedProfile._id))!.availability).toBe('unavailable');
+
+      const nearby = await request(app).get('/api/v1/tailors/nearby?state=UP&district=D&village=A');
+      expect(nearby.body.data.some((match: { tailor: { id: string } }) =>
+        match.tailor.id === String(approvedProfile._id)
+      )).toBe(false);
+      const serviceSakhis = await request(app)
+        .get(`/api/v1/services/${service._id}/sakhis?pincode=226301`);
+      expect(serviceSakhis.body.data.some((match: { sakhiId: string }) =>
+        match.sakhiId === String(approvedProfile._id)
+      )).toBe(false);
+
+      const quote = await request(app).post('/api/v1/orders/quote').set(auth(customerAToken)).send({
+        sakhiId: String(approvedProfile._id),
+        serviceId: String(service._id),
+        pincode: '226301',
+        quantity: 1
+      });
+      expect(quote.status).toBe(409);
+      expect(quote.body.code).toBe('SAKHI_UNAVAILABLE');
+
+      await SakhiProfile.updateOne({ _id: approvedProfile._id }, {
+        $set: {
+          availability: 'available',
+          reservationWeekStart: new Date(Date.now() - 8 * 86400000),
+          reservedCount: original!.capacityPerWeek
+        }
+      });
+      const reopenedServiceSakhis = await request(app)
+        .get(`/api/v1/services/${service._id}/sakhis?pincode=226301`);
+      expect(reopenedServiceSakhis.body.data.some((match: { sakhiId: string }) =>
+        match.sakhiId === String(approvedProfile._id)
+      )).toBe(true);
+    } finally {
+      await SakhiProfile.updateOne({ _id: approvedProfile._id }, {
+        $set: {
+          availability: original!.availability || 'available',
+          reservationWeekStart: original!.reservationWeekStart,
+          reservedCount: original!.reservedCount
+        }
+      });
+    }
+  });
+
+  test('admin customer listing and blocking use persistent accounts and revoke sessions', async () => {
+    const managedCustomer = await User.create({
+      name: 'Managed Customer',
+      phone: '+910000000007',
+      role: 'customer',
+      isActive: true,
+      isBlocked: false
+    });
+    const managedToken = issueAccessToken(String(managedCustomer._id), 'customer', 0);
+
+    expect((await request(app).get('/api/v1/admin/users').set(auth(customerAToken))).status).toBe(403);
+    const listed = await request(app).get('/api/v1/admin/users').set(auth(adminToken));
+    expect(listed.status).toBe(200);
+    expect(listed.body.data.some((user: { id: string }) =>
+      user.id === String(managedCustomer._id)
+    )).toBe(true);
+
+    const blocked = await request(app)
+      .post(`/api/v1/admin/users/${managedCustomer._id}/block`)
+      .set(auth(adminToken))
+      .send({ isBlocked: true });
+    expect(blocked.status).toBe(200);
+    expect((await User.findById(managedCustomer._id))!.isBlocked).toBe(true);
+    expect((await request(app).get('/api/v1/auth/me').set(auth(managedToken))).status).toBe(401);
+
+    const unblocked = await request(app)
+      .post(`/api/v1/admin/users/${managedCustomer._id}/block`)
+      .set(auth(adminToken))
+      .send({ isBlocked: false });
+    expect(unblocked.status).toBe(200);
+    expect((await User.findById(managedCustomer._id))!.isBlocked).toBe(false);
   });
 
   test('order quote rejects missing Sakhi-specific service rates', async () => {

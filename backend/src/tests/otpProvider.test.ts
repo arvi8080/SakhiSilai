@@ -5,8 +5,24 @@ import { isBackendOtpDeliveryAvailable } from '../services/otpService.js';
 describe('backend OTP provider selection', () => {
   it('allows the console provider outside production and disables it in production', () => {
     expect(isBackendOtpDeliveryAvailable({ NODE_ENV: 'development', OTP_PROVIDER: 'console' })).toBe(true);
+    expect(isBackendOtpDeliveryAvailable({ NODE_ENV: 'staging', OTP_PROVIDER: 'console' })).toBe(false);
     expect(isBackendOtpDeliveryAvailable({ NODE_ENV: 'production', OTP_PROVIDER: 'console' })).toBe(false);
-    expect(isBackendOtpDeliveryAvailable({ NODE_ENV: 'production', OTP_PROVIDER: 'twilio' })).toBe(true);
+    expect(isBackendOtpDeliveryAvailable({ NODE_ENV: 'production', OTP_PROVIDER: 'twilio' })).toBe(false);
+    expect(isBackendOtpDeliveryAvailable({
+      NODE_ENV: 'production',
+      OTP_PROVIDER: 'twilio',
+      TWILIO_ACCOUNT_SID: 'sid',
+      TWILIO_AUTH_TOKEN: 'token',
+      TWILIO_FROM_NUMBER: '+15005550006'
+    })).toBe(true);
+    expect(isBackendOtpDeliveryAvailable({
+      NODE_ENV: 'production',
+      OTP_PROVIDER: 'msg91',
+      MSG91_AUTH_KEY: 'key',
+      MSG91_TEMPLATE_ID: 'template',
+      MSG91_SENDER_ID: 'sender'
+    })).toBe(true);
+    expect(isBackendOtpDeliveryAvailable({ NODE_ENV: 'production', OTP_PROVIDER: 'unknown' })).toBe(false);
   });
 
   it('fails explicitly when legacy production SMS OTP has no delivery provider', async () => {

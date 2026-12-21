@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useData } from '../../context/DataContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { ORDER_STATUS_LABELS, ORDER_STATUSES, type OrderStatus } from '../../types';
+import { ORDER_STATUS_LABELS, ORDER_STATUSES, type Order, type OrderStatus } from '../../types';
+import { PaymentModal } from '../../components/PaymentModal';
 import confetti from 'canvas-confetti';
 import {
   Clock,
@@ -19,20 +20,25 @@ interface OrderTrackingPageProps {
 }
 
 export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, setActiveTab }) => {
-  const { orders, addReview, updateOrderStatus } = useData();
+  const { orders, reviews, addReview, updateOrderStatus, updateOrderPayment, updateOrderPaymentMethod } = useData();
   const { t, lang } = useLanguage();
 
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
-  const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [completionSaving, setCompletionSaving] = useState(false);
   const [completionError, setCompletionError] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
 
-  const order = orders.find(o => o.id === orderId) || orders[0];
+  const order = orders.find(o => o.id === orderId);
+  const existingReview = reviews.find(review => review.orderId === order?.id);
   const steps = ORDER_STATUSES.filter(
     (status): status is Exclude<OrderStatus, 'cancelled'> => status !== 'cancelled'
   );
-  const contactUnlocked = ['accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered', 'completed'].includes(order?.status);
+  const contactUnlocked = order
+    ? ['accepted', 'fabric_received', 'cutting_started', 'stitching', 'quality_check', 'ready', 'delivered', 'completed'].includes(order.status)
+    : false;
   const currentStepIndex = order ? steps.findIndex(status => status === order.status) : -1;
   const paymentStatusLabels = {
     cash_pending: { en: 'Cash due at handover', hi: 'सौंपते समय नकद देना है' },
@@ -66,10 +72,18 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
     }
   };
 
-  const handleReviewSubmit = (e: React.FormEvent) => {
+  const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    addReview(order.id, rating, comment);
-    setReviewSubmitted(true);
+    if (!order || reviewSubmitting) return;
+    setReviewSubmitting(true);
+    setReviewError('');
+    try {
+      await addReview(order.id, rating, comment);
+    } catch (error) {
+      setReviewError(error instanceof Error ? error.message : 'Review could not be saved.');
+    } finally {
+      setReviewSubmitting(false);
+    }
   };
 
   if (!order) {
@@ -113,6 +127,20 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
             <span role="status" className="max-w-56 text-left text-[10px] font-bold text-emerald-200">
               {lang === 'hi' ? paymentStatusLabels[order.paymentStatus].hi : paymentStatusLabels[order.paymentStatus].en}
             </span>
+            {order.paymentStatus === 'advance_paid' && (
+              <span className="max-w-56 text-left text-[10px] text-stone-200">
+                ₹{Math.max(order.price - order.advancePaid, 0)} balance due at handover
+              </span>
+            )}
+            {['cash_pending', 'online_pending'].includes(order.paymentStatus) && order.status !== 'cancelled' && (
+              <button
+                type="button"
+                onClick={() => setPaymentModalOpen(true)}
+                className="mt-2 rounded-lg bg-white px-3 py-2 text-xs font-extrabold text-stone-900"
+              >
+                Choose payment method
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -263,12 +291,13 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
             <h3 className="font-bold text-lg text-stone-900">Rate & Review Your Sakhi</h3>
           </div>
 
-          {reviewSubmitted || order.rating ? (
+          {existingReview ? (
             <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 text-xs text-emerald-900 font-semibold">
-              Thank you! Your rating ({order.rating || rating} Stars) has been published on {order.tailorName}'s profile!
+              Thank you! Your rating ({existingReview.rating} Stars) has been published on {order.tailorName}'s profile.
             </div>
           ) : (
             <form onSubmit={handleReviewSubmit} className="space-y-4">
+              {reviewError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{reviewError}</p>}
               <div>
                 <label className="block text-xs font-bold text-stone-700 mb-1">Star Rating</label>
                 <div className="flex gap-2">
@@ -301,15 +330,33 @@ export const OrderTrackingPage: React.FC<OrderTrackingPageProps> = ({ orderId, s
 
               <button
                 type="submit"
-                className="px-6 py-2.5 bg-[#D9534F] hover:bg-[#C93B37] text-white font-bold text-xs rounded-xl shadow"
+                disabled={reviewSubmitting}
+                className="px-6 py-2.5 bg-[#D9534F] hover:bg-[#C93B37] disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow"
               >
-                Submit Review
+                {reviewSubmitting ? 'Submitting…' : 'Submit Review'}
               </button>
             </form>
           )}
         </div>
       )}
 
+      <PaymentModal
+        isOpen={paymentModalOpen}
+        onClose={() => setPaymentModalOpen(false)}
+        orderId={order.id}
+        orderNumber={order.orderNumber}
+        amount={order.price}
+        tailorName={order.tailorName}
+        initialMethod={order.paymentMethod}
+        onCashPaymentSelected={() => updateOrderPaymentMethod(order.id, 'cod')}
+        onPaymentSuccess={(result: {
+          order?: { paymentStatus?: Order['paymentStatus']; advancePaid?: number };
+        }) => {
+          if (result.order?.paymentStatus) {
+            updateOrderPayment(order.id, result.order.paymentStatus, result.order.advancePaid ?? 0);
+          }
+        }}
+      />
     </div>
   );
 };
