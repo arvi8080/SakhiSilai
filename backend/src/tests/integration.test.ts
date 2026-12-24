@@ -15,6 +15,7 @@ import { RefreshToken } from '../models/RefreshToken.js';
 import { otpService } from '../services/otpService.js';
 import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
 import { TailorDesign } from '../models/TailorDesign.js';
+import { Payment } from '../models/Payment.js';
 
 const uri = process.env.TEST_MONGO_URI;
 if (!uri) throw new Error('TEST_MONGO_URI is required');
@@ -135,6 +136,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       deadline: new Date(Date.now() + 86400000),
       status: 'requested',
       totalAmount: 300,
+      estimatedDays: 3,
       commissionPercent: 5,
       commissionAmount: 15,
       sakhiAmount: 285,
@@ -205,6 +207,47 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       const response = await request(app).post('/api/v1/orders').set(auth(customerAToken)).send({
         serviceId: String(service._id), items: [{ quantity: 2 }], measurements: {}, fabricProvidedBy: 'customer',
         deadline: new Date(Date.now() + 86400000).toISOString(), deliveryAddress: 'Test address', [field]: 1
+      });
+
+      test('tailor dashboard profile reads and edits the Mongo-backed Sakhi profile', async () => {
+        const ownProfile = await request(app).get('/api/v1/tailors/me').set(auth(sakhiToken));
+        expect(ownProfile.status).toBe(200);
+        expect(ownProfile.body.data).toMatchObject({
+          id: String(approvedProfile._id),
+          userId: String(sakhi._id),
+          name: sakhi.name,
+          phone: sakhi.phone,
+          isVerified: true
+        });
+
+        const updated = await request(app)
+          .patch(`/api/v1/tailors/${approvedProfile._id}`)
+          .set(auth(sakhiToken))
+          .send({ bio: 'Updated profile biography', village: 'A' });
+        expect(updated.status).toBe(200);
+        expect(updated.body.data.bio).toBe('Updated profile biography');
+        expect((await SakhiProfile.findById(approvedProfile._id))!.bio).toBe('Updated profile biography');
+
+        expect((await request(app)
+          .patch(`/api/v1/tailors/${anotherProfile._id}`)
+          .set(auth(sakhiToken))
+          .send({ bio: 'Unauthorized profile edit' })).status).toBe(404);
+        expect((await request(app)
+          .patch(`/api/v1/tailors/${approvedProfile._id}`)
+          .set(auth(sakhiToken))
+          .send({ phone: '+910000000099' })).status).toBe(400);
+
+        const image = `data:image/jpeg;base64,${Buffer.alloc(12, 1).toString('base64')}`;
+        const added = await request(app)
+          .post(`/api/v1/tailors/${approvedProfile._id}/gallery`)
+          .set(auth(sakhiToken))
+          .send({ image });
+        expect(added.status).toBe(201);
+        expect(added.body.data.galleryImages).toContain(image);
+        expect((await SakhiProfile.findById(approvedProfile._id))!.galleryImages).toContain(image);
+        expect((await request(app)
+          .delete(`/api/v1/tailors/${approvedProfile._id}/gallery/0`)
+          .set(auth(sakhiToken))).status).toBe(200);
       });
       expect(response.status).toBe(400);
     }
@@ -557,7 +600,23 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(savedOrder!.cashReceivedAt).toBeInstanceOf(Date);
     expect(String(savedOrder!.cashReceivedBy)).toBe(String(sakhi._id));
     expect(savedOrder!.cashReceivedAmount).toBe(savedOrder!.totalAmount);
+    expect(await Payment.countDocuments({ orderId: String(created._id) })).toBe(1);
+    const history = await request(app)
+      .get(`/api/v1/payments/order/${created._id}`)
+      .set(auth(customerAToken));
+    expect(history.status).toBe(200);
+    expect(history.body.data).toHaveLength(1);
+    expect(history.body.data[0]).toMatchObject({
+      orderId: String(created._id),
+      amount: savedOrder!.totalAmount,
+      paymentMethod: 'cod',
+      paymentStatus: 'cash_received'
+    });
+    expect((await request(app)
+      .get(`/api/v1/payments/order/${created._id}`)
+      .set(auth(customerBToken))).status).toBe(404);
     expect((await request(app).patch(`/api/v1/orders/${created._id}/cash-payment`).set(auth(sakhiToken))).status).toBe(409);
+    expect(await Payment.countDocuments({ orderId: String(created._id) })).toBe(1);
 
     const advanceOrder = await createOrder();
     const advanceSaved = await Order.findByIdAndUpdate(advanceOrder._id, {
@@ -568,6 +627,9 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       .set(auth(sakhiToken));
     expect(advanceCash.status).toBe(200);
     expect((await Order.findById(advanceOrder._id))!.cashReceivedAmount)
+      .toBe(Math.max(0, Math.round((advanceSaved!.totalAmount - advanceSaved!.advancePaid) * 100) / 100));
+    expect(await Payment.countDocuments({ orderId: String(advanceOrder._id) })).toBe(1);
+    expect((await Payment.findOne({ orderId: String(advanceOrder._id) }))!.amount)
       .toBe(Math.max(0, Math.round((advanceSaved!.totalAmount - advanceSaved!.advancePaid) * 100) / 100));
   });
 

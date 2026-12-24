@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { db } from '../data/db.js';
 import { computeHyperlocalMatches } from '../services/matchingService.js';
@@ -9,6 +10,7 @@ import { SakhiProfile } from '../models/SakhiProfile.js';
 import { TailorDesign } from '../models/TailorDesign.js';
 import { Service } from '../models/Domain.js';
 import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
+import { User } from '../models/User.js';
 
 export const tailorRouter = Router();
 
@@ -24,6 +26,24 @@ const designInputSchema = z.object({
   price: z.coerce.number().finite().positive().max(100_000),
   estDays: z.coerce.number().int().min(1).max(365).default(3),
   description: z.string().trim().max(2000).optional()
+}).strict();
+const tailorProfileUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  phone: z.string().regex(/^\+?[0-9]{10,15}$/).optional(),
+  village: z.string().trim().min(1).max(100).optional(),
+  district: z.string().trim().min(1).max(100).optional(),
+  addressApprox: z.string().trim().max(200).optional(),
+  bio: z.string().trim().max(2000).optional(),
+  experienceYears: z.coerce.number().int().min(0).max(60).optional(),
+  startingPrice: z.coerce.number().finite().min(100).max(100000).optional(),
+  skills: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
+  avatar: z.string().max(80_000).refine(value =>
+    value === '' || /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value),
+    'Choose a valid JPEG profile photo'
+  ).optional()
+}).strict();
+const galleryImageSchema = z.object({
+  image: z.string().max(80_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/)
 }).strict();
 
 interface ProfileUser {
@@ -54,6 +74,7 @@ interface ProfileWithUser {
   availability?: 'available' | 'limited' | 'unavailable';
   startingPrice?: number;
   skills?: string[];
+  galleryImages?: string[];
   createdAt?: Date;
 }
 
@@ -112,7 +133,7 @@ function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
     startingPrice: Number(profile.startingPrice) || 300,
     estCompletionDays: 3,
     skills: profile.skills || [],
-    galleryImages: [],
+    galleryImages: profile.galleryImages || [],
     isVerified: true,
     applicationStatus: 'approved',
     joinedDate: profile.createdAt instanceof Date ? profile.createdAt.toISOString().slice(0, 10) : ''
@@ -126,16 +147,23 @@ tailorRouter.get('/', (_req: Request, res: Response) => {
 });
 
 // GET /api/tailors/me
-tailorRouter.get('/me', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {
+tailorRouter.get('/me', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(item => item.userId === auth.userId);
-
-  if (!tailor) {
+  const profile = await SakhiProfile.findOne({ user: auth.userId })
+    .populate('user', 'name phone avatar role isActive isBlocked')
+    .lean();
+  if (!isActiveApprovedProfile(profile)) {
     return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
   }
-
-  res.json({ success: true, data: { ...tailor, phone: '', addressApprox: tailor.village, addressFull: undefined } });
-});
+  res.json({
+    success: true,
+    data: {
+      ...toTailorLocationProfile(profile),
+      phone: profile.user.phone || '',
+      addressApprox: profile.areaLabel || profile.village
+    }
+  });
+}));
 
 // GET /api/tailors/nearby
 tailorRouter.get('/nearby', asyncHandler(async (req: Request, res: Response) => {
@@ -205,100 +233,122 @@ tailorRouter.get('/:id', (req: Request, res: Response) => {
 // PATCH /api/tailors/:id
 // Tailor can edit their own public profile and service information
 
-tailorRouter.patch('/:id', requireAuth, requireRole('tailor', 'admin'), (req: Request, res: Response) => {
+tailorRouter.patch('/:id', requireAuth, requireRole('tailor', 'admin'), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(item => item.id === id);
-
-  if (!tailor) {
+  const input = tailorProfileUpdateSchema.parse(req.body);
+  const filter = auth.role === 'admin' ? { _id: id } : { _id: id, user: auth.userId };
+  const profile = await SakhiProfile.findOne(filter).select('user').lean();
+  if (!profile) {
     return res.status(404).json({ success: false, message: 'Tailor profile not found' });
   }
+  const user = await User.findById(profile.user).select('phone').lean();
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'Tailor account not found' });
+  }
+  if (input.phone !== undefined && input.phone !== user.phone) {
+    return res.status(400).json({ success: false, message: 'Phone changes require phone verification.' });
+  }
+  const profileUpdates: Record<string, unknown> = {};
+  for (const field of ['village', 'district', 'bio', 'experienceYears', 'startingPrice', 'skills'] as const) {
+    if (input[field] !== undefined) profileUpdates[field] = input[field];
+  }
+  if (input.addressApprox !== undefined) profileUpdates.areaLabel = input.addressApprox;
+  const userUpdates: Record<string, unknown> = {};
+  if (input.name !== undefined) userUpdates.name = input.name;
+  if (input.avatar !== undefined) userUpdates.avatar = input.avatar;
 
-  if (auth.role !== 'admin' && tailor.userId !== auth.userId) {
-    return res.status(403).json({ success: false, message: 'You cannot update another tailor profile' });
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      if (Object.keys(profileUpdates).length) {
+        const updatedProfile = await SakhiProfile.findOneAndUpdate(
+          filter,
+          { $set: profileUpdates },
+          { new: true, runValidators: true, session }
+        );
+        if (!updatedProfile) throw new Error('Tailor profile could not be updated');
+      }
+      if (Object.keys(userUpdates).length) {
+        const updatedUser = await User.findByIdAndUpdate(profile.user, { $set: userUpdates }, {
+          new: true,
+          runValidators: true,
+          session
+        });
+        if (!updatedUser) throw new Error('Tailor account could not be updated');
+      }
+    });
+  } finally {
+    await session.endSession();
   }
 
-  const updates = {
-    name: typeof req.body.name === 'string' ? req.body.name.trim() : undefined,
-    phone: typeof req.body.phone === 'string' ? req.body.phone.trim() : undefined,
-    village: typeof req.body.village === 'string' ? req.body.village.trim() : undefined,
-    district: typeof req.body.district === 'string' ? req.body.district.trim() : undefined,
-    addressApprox: typeof req.body.addressApprox === 'string' ? req.body.addressApprox.trim() : undefined,
-    bio: typeof req.body.bio === 'string' ? req.body.bio.trim() : undefined,
-    experienceYears: req.body.experienceYears !== undefined ? Number(req.body.experienceYears) : undefined,
-    startingPrice: req.body.startingPrice !== undefined ? Number(req.body.startingPrice) : undefined,
-    skills: Array.isArray(req.body.skills) ? req.body.skills.map((s: unknown) => String(s).trim()).filter(Boolean) : undefined,
-    avatar: typeof req.body.avatar === 'string' ? req.body.avatar.trim() : undefined,
-    servicesOffered: Array.isArray(req.body.servicesOffered) ? req.body.servicesOffered.map((s: unknown) => String(s).trim()).filter(Boolean) : undefined,
-    estCompletionDays: req.body.estCompletionDays !== undefined ? Number(req.body.estCompletionDays) : undefined
-  };
-
-  if (updates.name !== undefined && updates.name.length < 2) {
-    return res.status(400).json({ success: false, message: 'Tailor name is required' });
+  const updated = await SakhiProfile.findById(id)
+    .populate('user', 'name phone avatar role isActive isBlocked')
+    .lean();
+  if (!isActiveApprovedProfile(updated)) {
+    return res.status(404).json({ success: false, message: 'Tailor profile not found' });
   }
-
-  if (updates.phone !== undefined && !/^\+?[0-9]{10,15}$/.test(updates.phone)) {
-    return res.status(400).json({ success: false, message: 'Phone number is invalid' });
-  }
-
-  if (updates.startingPrice !== undefined && (Number(updates.startingPrice) < 100 || Number(updates.startingPrice) > 100000)) {
-    return res.status(400).json({ success: false, message: 'Starting price is out of range' });
-  }
-
-  db.updateTailorProfile(id, updates as any);
-  const updated = db.tailors.find(item => item.id === id);
-  res.json({ success: true, message: 'Tailor profile updated', data: updated });
-});
+  res.json({
+    success: true,
+    message: 'Tailor profile updated',
+    data: {
+      ...toTailorLocationProfile(updated),
+      phone: updated.user.phone || '',
+      addressApprox: updated.areaLabel || updated.village
+    }
+  });
+}));
 
 // POST /api/tailors/:id/gallery
-tailorRouter.post('/:id/gallery', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {
+tailorRouter.post('/:id/gallery', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(item => item.id === id && item.userId === auth.userId);
-
-  if (!tailor) {
-    return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
-  }
-
-  const image = req.body.image;
-  if (
-    typeof image !== 'string' ||
-    image.length > 80_000 ||
-    !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)
-  ) {
-    return res.status(400).json({ success: false, message: 'Choose a valid JPEG photo under 55 KB' });
-  }
-
-  const galleryImages = tailor.galleryImages || [];
-  if (galleryImages.length >= 24) {
+  const { image } = galleryImageSchema.parse(req.body);
+  const profile = await SakhiProfile.findOneAndUpdate({
+    _id: id,
+    user: auth.userId,
+    isApproved: true,
+    $expr: { $lt: [{ $size: { $ifNull: ['$galleryImages', []] } }, 24] }
+  }, { $push: { galleryImages: image } }, { new: true, runValidators: true })
+    .populate('user', 'name phone avatar role isActive isBlocked')
+    .lean();
+  if (!isActiveApprovedProfile(profile)) {
+    const exists = await SakhiProfile.exists({ _id: id, user: auth.userId, isApproved: true });
+    if (!exists) return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
     return res.status(400).json({ success: false, message: 'Gallery can contain up to 24 photos' });
   }
-
-  db.updateTailorProfile(id, { galleryImages: [...galleryImages, image] });
-  const updated = db.tailors.find(item => item.id === id);
-  res.status(201).json({ success: true, message: 'Photo added to your gallery', data: updated });
-});
+  res.status(201).json({
+    success: true,
+    message: 'Photo added to your gallery',
+    data: { ...toTailorLocationProfile(profile), phone: profile.user.phone || '' }
+  });
+}));
 
 // DELETE /api/tailors/:id/gallery/:imageIndex
-tailorRouter.delete('/:id/gallery/:imageIndex', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {
+tailorRouter.delete('/:id/gallery/:imageIndex', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
   const imageIndex = Number(req.params.imageIndex);
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(item => item.id === id && item.userId === auth.userId);
-
-  if (!tailor) {
-    return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
-  }
-
-  const galleryImages = tailor.galleryImages || [];
+  const current = await SakhiProfile.findOne({ _id: id, user: auth.userId, isApproved: true }).select('galleryImages').lean();
+  if (!current) return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
+  const galleryImages = current.galleryImages || [];
   if (!Number.isInteger(imageIndex) || imageIndex < 0 || imageIndex >= galleryImages.length) {
     return res.status(404).json({ success: false, message: 'Gallery photo not found' });
   }
-
-  db.updateTailorProfile(id, { galleryImages: galleryImages.filter((_, index) => index !== imageIndex) });
-  const updated = db.tailors.find(item => item.id === id);
-  res.json({ success: true, message: 'Photo removed from your gallery', data: updated });
-});
+  const updated = await SakhiProfile.findOneAndUpdate(
+    { _id: id, user: auth.userId, isApproved: true, galleryImages },
+    { $set: { galleryImages: galleryImages.filter((_, index) => index !== imageIndex) } },
+    { new: true, runValidators: true }
+  ).populate('user', 'name phone avatar role isActive isBlocked').lean();
+  if (!isActiveApprovedProfile(updated)) {
+    return res.status(409).json({ success: false, message: 'Gallery changed; reload and try again.' });
+  }
+  res.json({
+    success: true,
+    message: 'Photo removed from your gallery',
+    data: { ...toTailorLocationProfile(updated), phone: updated.user.phone || '' }
+  });
+}));
 
 // POST /api/tailors/:id/capacity
 tailorRouter.post('/:id/capacity', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {

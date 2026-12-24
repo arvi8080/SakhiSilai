@@ -13,6 +13,7 @@ import { writeAudit } from '../services/auditService.js';
 import { SakhiServicePrice } from '../models/SakhiServicePrice.js';
 import { TailorDesign } from '../models/TailorDesign.js';
 import { PaymentIntent } from '../models/PaymentIntent.js';
+import { Payment } from '../models/Payment.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 
 export const orderRouter = Router();
@@ -760,7 +761,7 @@ orderRouter.patch('/:id/cash-payment', requireRole('sakhi', 'tailor'), asyncHand
     status: { $in: ['delivered', 'completed'] },
     paymentMethod: { $in: ['cod', 'partial_advance', null] },
     paymentStatus: { $in: ['cash_pending', 'advance_paid', null] }
-  }).select('totalAmount advancePaid paymentMethod paymentStatus');
+  }).select('customer sakhi totalAmount advancePaid paymentMethod paymentStatus');
   if (!eligibleOrder) {
     res.status(409).json({
       success: false,
@@ -773,25 +774,56 @@ orderRouter.patch('/:id/cash-payment', requireRole('sakhi', 'tailor'), asyncHand
     0,
     Math.round((Number(eligibleOrder.totalAmount) - Number(eligibleOrder.advancePaid || 0)) * 100) / 100
   );
-  const order = await Order.findOneAndUpdate(
-    {
-      _id: req.params.id,
-      sakhi: profile._id,
-      status: { $in: ['delivered', 'completed'] },
-      paymentMethod: eligibleOrder.paymentMethod ?? null,
-      paymentStatus: eligibleOrder.paymentStatus ?? null
-    },
-    {
-      $set: {
-        paymentMethod: eligibleOrder.paymentMethod || 'cod',
-        paymentStatus: 'cash_received',
-        cashReceivedAmount: remainingCash,
-        cashReceivedAt: new Date(),
-        cashReceivedBy: auth.userId
+  const session = await mongoose.startSession();
+  let order: InstanceType<typeof Order> | null = null;
+  try {
+    await session.withTransaction(async () => {
+      order = await Order.findOneAndUpdate(
+        {
+          _id: req.params.id,
+          sakhi: profile._id,
+          status: { $in: ['delivered', 'completed'] },
+          paymentMethod: eligibleOrder.paymentMethod ?? null,
+          paymentStatus: eligibleOrder.paymentStatus ?? null
+        },
+        {
+          $set: {
+            paymentMethod: eligibleOrder.paymentMethod || 'cod',
+            paymentStatus: 'cash_received',
+            cashReceivedAmount: remainingCash,
+            cashReceivedAt: new Date(),
+            cashReceivedBy: auth.userId
+          }
+        },
+        { new: true, runValidators: true, session }
+      );
+      if (!order) return;
+
+      const transactionId = `cash_${String(order._id)}`;
+      const payment = await Payment.findOneAndUpdate(
+        { transactionId },
+        {
+          $setOnInsert: {
+            id: `pay_${randomUUID()}`,
+            orderId: String(order._id),
+            customerId: String(eligibleOrder.customer),
+            tailorId: String(profile._id),
+            amount: remainingCash,
+            paymentMethod: 'cod',
+            paymentStatus: 'cash_received',
+            transactionId,
+            timestamp: new Date().toISOString()
+          }
+        },
+        { new: true, upsert: true, setDefaultsOnInsert: true, session }
+      );
+      if (!payment || payment.orderId !== String(order._id)) {
+        throw new Error('Cash receipt is already linked to another order');
       }
-    },
-    { new: true, runValidators: true }
-  );
+    });
+  } finally {
+    await session.endSession();
+  }
   if (!order) {
     res.status(409).json({
       success: false,

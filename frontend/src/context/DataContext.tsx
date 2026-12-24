@@ -85,7 +85,7 @@ function mapServerOrderStatus(status: string): OrderStatus {
   return mapped;
 }
 
-function mapServerOrder(input: unknown): Order {
+export function mapServerOrder(input: unknown): Order {
   if (typeof input !== 'object' || input === null) throw new Error('Order response contains an invalid order.');
   const raw = input as Record<string, unknown>;
   const status = mapServerOrderStatus(String(raw.status ?? ''));
@@ -98,7 +98,8 @@ function mapServerOrder(input: unknown): Order {
   const serviceName = typeof service?.name === 'object' && service.name !== null
     ? (service.name as Record<string, unknown>).en
     : undefined;
-  if (typeof raw.measurements !== 'object' || raw.measurements === null) {
+  const measurements = raw.measurements ?? {};
+  if (typeof measurements !== 'object' || Array.isArray(measurements)) {
     throw new Error('Order response contains invalid measurements.');
   }
   if (typeof raw.deadline !== 'string') throw new Error('Order response contains an invalid required date.');
@@ -156,7 +157,7 @@ function mapServerOrder(input: unknown): Order {
     status,
     handoverMethod: 'customer_drop',
     hasDeliveryAvailable: false,
-    measurements: Object.fromEntries(Object.entries(raw.measurements)),
+    measurements: Object.fromEntries(Object.entries(measurements)),
     specialInstructions: String(raw.notes ?? ''),
     requiredDate: deadline.toISOString().slice(0, 10),
     createdAt: String(raw.createdAt ?? ''),

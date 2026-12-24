@@ -14,6 +14,15 @@ const profileSchema = new Schema({
   availability: { type: String, enum: ['available', 'limited', 'unavailable'], default: 'available', index: true },
   skills: { type: [String], default: [] },
   bio: { type: String, default: '', trim: true, maxlength: 2000 },
+  galleryImages: {
+    type: [String],
+    default: [],
+    validate: [(values: string[]) => values.length <= 24 && values.every(value =>
+      typeof value === 'string' &&
+      value.length <= 80_000 &&
+      /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+    ), 'Gallery must contain up to 24 valid JPEG images']
+  },
   experienceYears: { type: Number, default: 0, min: 0, max: 60 },
   startingPrice: { type: Number, default: 300, min: 100, max: 100000 },
   applicationStatus: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending', index: true },
