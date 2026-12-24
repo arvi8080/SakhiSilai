@@ -245,6 +245,18 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           </p>
         </div>
       )}
+      {/* BRAND BANNER HEADER */}
+      <div className="text-center space-y-2">
+        <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#E91E63] to-[#FF4081] text-white flex items-center justify-center mx-auto shadow-lg shadow-pink-500/25">
+          <Scissors className="w-7 h-7 rotate-45" />
+        </div>
+        <h1 className="text-3xl font-black text-[#2A1B3D]">
+          Sakhi<span className="text-[#E91E63]">Silai</span>
+        </h1>
+        <p className="text-xs font-extrabold text-[#E91E63] tracking-wide italic">
+          “Ghar Se Hunar, Apni Kamai.”
+        </p>
+      </div>
       {authMode === 'change_password' && (
         <div className="bg-white p-6 sm:p-8 rounded-3xl border border-pink-100 shadow-xl space-y-6">
           <div className="text-center space-y-1">
@@ -301,19 +313,6 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
           </form>
         </div>
       )}
-
-      {/* BRAND BANNER HEADER */}
-      <div className="text-center space-y-2">
-        <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#E91E63] to-[#FF4081] text-white flex items-center justify-center mx-auto shadow-lg shadow-pink-500/25">
-          <Scissors className="w-7 h-7 rotate-45" />
-        </div>
-        <h1 className="text-3xl font-black text-[#2A1B3D]">
-          Sakhi<span className="text-[#E91E63]">Silai</span>
-        </h1>
-        <p className="text-xs font-extrabold text-[#E91E63] tracking-wide italic">
-          “Ghar Se Hunar, Apni Kamai.”
-        </p>
-      </div>
 
       {/* TOP TOGGLE: LOGIN vs CREATE ACCOUNT */}
       {(authMode === 'login' || authMode === 'register') && (

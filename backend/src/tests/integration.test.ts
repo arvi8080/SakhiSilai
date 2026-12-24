@@ -209,49 +209,50 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
         deadline: new Date(Date.now() + 86400000).toISOString(), deliveryAddress: 'Test address', [field]: 1
       });
 
-      test('tailor dashboard profile reads and edits the Mongo-backed Sakhi profile', async () => {
-        const ownProfile = await request(app).get('/api/v1/tailors/me').set(auth(sakhiToken));
-        expect(ownProfile.status).toBe(200);
-        expect(ownProfile.body.data).toMatchObject({
-          id: String(approvedProfile._id),
-          userId: String(sakhi._id),
-          name: sakhi.name,
-          phone: sakhi.phone,
-          isVerified: true
-        });
-
-        const updated = await request(app)
-          .patch(`/api/v1/tailors/${approvedProfile._id}`)
-          .set(auth(sakhiToken))
-          .send({ bio: 'Updated profile biography', village: 'A' });
-        expect(updated.status).toBe(200);
-        expect(updated.body.data.bio).toBe('Updated profile biography');
-        expect((await SakhiProfile.findById(approvedProfile._id))!.bio).toBe('Updated profile biography');
-
-        expect((await request(app)
-          .patch(`/api/v1/tailors/${anotherProfile._id}`)
-          .set(auth(sakhiToken))
-          .send({ bio: 'Unauthorized profile edit' })).status).toBe(404);
-        expect((await request(app)
-          .patch(`/api/v1/tailors/${approvedProfile._id}`)
-          .set(auth(sakhiToken))
-          .send({ phone: '+910000000099' })).status).toBe(400);
-
-        const image = `data:image/jpeg;base64,${Buffer.alloc(12, 1).toString('base64')}`;
-        const added = await request(app)
-          .post(`/api/v1/tailors/${approvedProfile._id}/gallery`)
-          .set(auth(sakhiToken))
-          .send({ image });
-        expect(added.status).toBe(201);
-        expect(added.body.data.galleryImages).toContain(image);
-        expect((await SakhiProfile.findById(approvedProfile._id))!.galleryImages).toContain(image);
-        expect((await request(app)
-          .delete(`/api/v1/tailors/${approvedProfile._id}/gallery/0`)
-          .set(auth(sakhiToken))).status).toBe(200);
-      });
       expect(response.status).toBe(400);
     }
     expect(await Order.countDocuments()).toBe(count);
+  });
+
+  test('tailor dashboard profile reads and edits the Mongo-backed Sakhi profile', async () => {
+    const ownProfile = await request(app).get('/api/v1/tailors/me').set(auth(sakhiToken));
+    expect(ownProfile.status).toBe(200);
+    expect(ownProfile.body.data).toMatchObject({
+      id: String(approvedProfile._id),
+      userId: String(sakhi._id),
+      name: sakhi.name,
+      phone: sakhi.phone,
+      isVerified: true
+    });
+
+    const updated = await request(app)
+      .patch(`/api/v1/tailors/${approvedProfile._id}`)
+      .set(auth(sakhiToken))
+      .send({ bio: 'Updated profile biography', village: 'A' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.bio).toBe('Updated profile biography');
+    expect((await SakhiProfile.findById(approvedProfile._id))!.bio).toBe('Updated profile biography');
+
+    expect((await request(app)
+      .patch(`/api/v1/tailors/${anotherProfile._id}`)
+      .set(auth(sakhiToken))
+      .send({ bio: 'Unauthorized profile edit' })).status).toBe(404);
+    expect((await request(app)
+      .patch(`/api/v1/tailors/${approvedProfile._id}`)
+      .set(auth(sakhiToken))
+      .send({ phone: '+910000000099' })).status).toBe(400);
+
+    const image = `data:image/jpeg;base64,${Buffer.alloc(12, 1).toString('base64')}`;
+    const added = await request(app)
+      .post(`/api/v1/tailors/${approvedProfile._id}/gallery`)
+      .set(auth(sakhiToken))
+      .send({ image });
+    expect(added.status).toBe(201);
+    expect(added.body.data.galleryImages).toContain(image);
+    expect((await SakhiProfile.findById(approvedProfile._id))!.galleryImages).toContain(image);
+    expect((await request(app)
+      .delete(`/api/v1/tailors/${approvedProfile._id}/gallery/0`)
+      .set(auth(sakhiToken))).status).toBe(200);
   });
 
   test('order creation is idempotent and rejects key reuse with a changed payload', async () => {
