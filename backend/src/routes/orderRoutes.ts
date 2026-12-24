@@ -117,6 +117,20 @@ async function visibleOrder(order: any, role: string) {
   return value;
 }
 
+function offeredOrder(order: Record<string, unknown>) {
+  return {
+    _id: String(order._id),
+    orderNumber: order.orderNumber,
+    status: normalizeOrderStatus(String(order.status ?? '')) ?? order.status,
+    deliveryPincode: order.deliveryPincode,
+    itemCount: Array.isArray(order.items) ? order.items.length : 0,
+    totalAmount: order.totalAmount,
+    estimatedDays: order.estimatedDays,
+    deadline: order.deadline,
+    createdAt: order.createdAt
+  };
+}
+
 class OrderPricingError extends Error {
   constructor(
     message: string,
@@ -596,14 +610,31 @@ orderRouter.get('/', asyncHandler(async (req, res) => {
 }));
 
 orderRouter.get('/offered', requireRole('sakhi', 'tailor'), asyncHandler(async (req, res) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  const profile = await SakhiProfile.findOne({
+    user: auth.userId,
+    isApproved: true,
+    availability: { $ne: 'unavailable' }
+  }).select('_id').lean();
+  if (!profile) {
+    res.status(403).json({ success: false, message: 'An approved, available Sakhi profile is required.', code: 'SAKHI_UNAVAILABLE' });
+    return;
+  }
+
   const { page, limit } = paginationSchema.parse(req.query);
+  const filter = { status: { $in: ['requested', 'placed', 'rejected'] }, sakhi: null };
   const [items, total] = await Promise.all([
-    Order.find({ status: { $in: ['requested', 'placed', 'rejected'] }, sakhi: null }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-    Order.countDocuments({ status: { $in: ['requested', 'placed', 'rejected'] }, sakhi: null })
+    Order.find(filter)
+      .select('_id orderNumber status deliveryPincode items totalAmount estimatedDays deadline createdAt')
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Order.countDocuments(filter)
   ]);
   res.json({
     success: true,
-    data: await Promise.all(items.map(item => visibleOrder(item, (req as AuthenticatedRequest).auth!.role))),
+    data: items.map(item => offeredOrder(item)),
     pagination: { page, limit, total, pages: Math.ceil(total / limit) }
   });
 }));

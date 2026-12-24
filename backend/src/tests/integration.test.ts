@@ -122,6 +122,77 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     await mongoose.disconnect();
   });
 
+  test('order offers require an eligible Sakhi and expose only pre-acceptance data', async () => {
+    const offer = await Order.create({
+      orderNumber: `SK-OFFER-${new mongoose.Types.ObjectId().toString().toUpperCase()}`,
+      customer: customerA._id,
+      sakhi: null,
+      deliveryPincode: '226301',
+      items: [{ title: 'Blouse', quantity: 1 }],
+      measurements: { chest: 36 },
+      fabricProvidedBy: 'customer',
+      referenceImages: ['https://example.test/private-reference.jpg'],
+      deadline: new Date(Date.now() + 86400000),
+      status: 'requested',
+      totalAmount: 300,
+      commissionPercent: 5,
+      commissionAmount: 15,
+      sakhiAmount: 285,
+      deliveryAddress: 'Private customer address',
+      notes: 'Private order note'
+    });
+    const path = '/api/v1/orders/offered';
+
+    expect((await request(app).get(path)).status).toBe(401);
+    expect((await request(app).get(path).set(auth(customerAToken))).status).toBe(403);
+    const unapproved = await request(app).get(path).set(auth(unapprovedSakhiToken));
+    expect(unapproved.status).toBe(403);
+    expect(unapproved.body).not.toHaveProperty('data');
+    expect((await request(app).get(path).set(auth(adminToken))).status).toBe(403);
+
+    try {
+      await SakhiProfile.updateOne({ _id: approvedProfile._id }, { $set: { availability: 'unavailable' } });
+      expect((await request(app).get(path).set(auth(sakhiToken))).status).toBe(403);
+      await SakhiProfile.updateOne({ _id: approvedProfile._id }, { $set: { availability: 'available' } });
+
+      await User.updateOne({ _id: anotherSakhi._id }, { $set: { isBlocked: true } });
+      expect((await request(app).get(path).set(auth(anotherSakhiToken))).status).toBe(401);
+    } finally {
+      await SakhiProfile.updateOne({ _id: approvedProfile._id }, { $set: { availability: 'available' } });
+      await User.updateOne({ _id: anotherSakhi._id }, { $set: { isBlocked: false } });
+    }
+
+    const response = await request(app).get(path).set(auth(sakhiToken));
+    expect(response.status).toBe(200);
+    const offered = response.body.data.find((item: Record<string, unknown>) => item._id === String(offer._id));
+    expect(offered).toMatchObject({
+      _id: String(offer._id),
+      orderNumber: offer.orderNumber,
+      status: 'requested',
+      deliveryPincode: '226301',
+      itemCount: 1,
+      totalAmount: 300
+    });
+    expect(Object.keys(offered).sort()).toEqual([
+      '_id', 'createdAt', 'deadline', 'deliveryPincode', 'estimatedDays',
+      'itemCount', 'orderNumber', 'status', 'totalAmount'
+    ]);
+    for (const field of [
+      'customer', 'customerName', 'customerPhone', 'measurements', 'referenceImages',
+      'notes', 'deliveryAddress', 'paymentStatus', 'advancePaid', 'commissionAmount',
+      'commissionPercent', 'sakhiAmount', 'payout'
+    ]) {
+      expect(offered).not.toHaveProperty(field);
+      expect(response.text).not.toContain(field);
+    }
+    for (const privateValue of [
+      String(customerA._id), customerA.phone, 'Private customer address',
+      'Private order note', 'private-reference.jpg', '36'
+    ]) {
+      expect(response.text).not.toContain(privateValue);
+    }
+  });
+
   test('1 server calculates price and strict create fields', async () => {
     const created = await createOrder();
     const stored = await Order.findById(created._id);
