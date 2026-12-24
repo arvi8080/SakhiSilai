@@ -32,9 +32,10 @@ const PROTECTED_TABS = [
   'dashboard',
   'customer_dashboard',
   'tailor_dashboard',
-  'admin_dashboard'
+  'admin_dashboard',
+  'change_password'
 ];
-const AUTH_TABS = ['login', 'register', 'forgot_password', 'reset_password'];
+const AUTH_TABS = ['login', 'register', 'forgot_password', 'reset_password', 'change_password'];
 
 const decodePathSegment = (segment: string) => {
   try {
@@ -222,7 +223,7 @@ const AppContent: React.FC = () => {
   };
 
   const protectedRouteNeedsAuth = PROTECTED_TABS.includes(activeTab) && (!isAuthReady || !isLoggedIn);
-  const authMode = activeTab as 'login' | 'register' | 'forgot_password' | 'reset_password';
+  const authMode = activeTab as 'login' | 'register' | 'forgot_password' | 'reset_password' | 'change_password';
 
   return (
     <div className="min-h-screen bg-[#FFFDF7] text-[#24324A] flex flex-col justify-between selection:bg-[#D89B24] selection:text-[#24324A]">

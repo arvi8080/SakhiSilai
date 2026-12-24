@@ -5,6 +5,7 @@ import { getPathForTab, getTabForPath } from './routes';
 describe('application routes', () => {
   it('resolves auth, role dashboard, and dynamic detail paths', () => {
     expect(getTabForPath('/login')).toBe('login');
+    expect(getTabForPath('/change-password')).toBe('change_password');
     expect(getTabForPath('/register')).toBe('register');
     expect(getTabForPath('/customer/dashboard')).toBe('customer_dashboard');
     expect(getTabForPath('/tailor/dashboard')).toBe('tailor_dashboard');
@@ -19,6 +20,7 @@ describe('application routes', () => {
       .toBe('/orders/new?tailorId=tailor-42&designId=design-9');
     expect(getPathForTab('order_tracking', { orderId: 'order-42' })).toBe('/orders/order-42');
     expect(getPathForTab('tailor_profile')).toBe('/tailors');
+    expect(getPathForTab('change_password')).toBe('/change-password');
     expect(getPathForTab('order_tracking')).toBe('/orders');
   });
 

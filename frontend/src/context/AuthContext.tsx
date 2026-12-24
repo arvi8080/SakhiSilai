@@ -9,6 +9,7 @@ import {
   exchangeFirebaseTokenApi,
   requestPasswordResetApi,
   confirmPasswordResetApi,
+  changePasswordApi,
   updateUserAvatarApi,
   logoutApi,
   setAccessToken,
@@ -32,6 +33,7 @@ interface AuthContextType {
   registerWithCredentials: (userData: RegistrationInput) => Promise<{ success: boolean; role?: UserRole; message?: string }>;
   forgotPassword: (phone: string) => Promise<{ success: boolean; message?: string; requestId?: string; devCode?: string }>;
   resetPassword: (phone: string, requestId: string, code: string, newPassword: string) => Promise<{ success: boolean; message?: string }>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; message?: string }>;
   logout: () => void;
   updateUserProfile: (updates: Partial<User>) => void;
   updateUserAvatar: (avatar: string) => Promise<void>;
@@ -227,6 +229,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true, message: result.message };
   };
 
+  const changePassword = async (currentPassword: string, newPassword: string): Promise<{ success: boolean; message?: string }> => {
+    try {
+      const result = await changePasswordApi(currentPassword, newPassword);
+      return { success: true, message: result.message };
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : 'Password could not be updated.'
+      };
+    }
+  };
+
   const logout = () => {
     void logoutApi();
     setIsLoggedIn(false);
@@ -270,6 +284,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         registerWithCredentials,
         forgotPassword,
         resetPassword,
+        changePassword,
         logout,
         updateUserProfile,
         updateUserAvatar,

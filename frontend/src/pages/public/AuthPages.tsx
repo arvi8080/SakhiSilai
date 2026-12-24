@@ -20,7 +20,7 @@ import { PhoneOtpForm } from '../../components/auth/PhoneOtpForm';
 
 interface AuthPagesProps {
   setActiveTab: (tab: string) => void;
-  initialMode?: 'login' | 'register' | 'forgot_password' | 'reset_password';
+  initialMode?: 'login' | 'register' | 'forgot_password' | 'reset_password' | 'change_password';
 }
 
 export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode = 'login' }) => {
@@ -30,6 +30,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
     registerWithCredentials,
     forgotPassword,
     resetPassword,
+    changePassword,
     pendingRedirectTab,
     setPendingRedirectTab,
     redirectNotice,
@@ -67,6 +68,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [village, setVillage] = useState('Mohanlalganj');
   const [district, setDistrict] = useState('Lucknow');
   const [stateVal] = useState('Uttar Pradesh');
@@ -76,6 +78,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
   const [loginError, setLoginError] = useState<string | null>(null);
   const [forgotNotice, setForgotNotice] = useState<string | null>(null);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [changeNotice, setChangeNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // SINGLE UNIFIED LOGIN SUBMIT HANDLER
@@ -193,6 +196,39 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setChangeNotice(null);
+    if (newPassword !== confirmPassword) {
+      setLoginError(lang === 'hi' ? 'दोनों पासवर्ड मेल नहीं खाते!' : 'Passwords do not match!');
+      return;
+    }
+    if (newPassword.length < 12 || newPassword === currentPassword) {
+      setLoginError(lang === 'hi'
+        ? 'नया पासवर्ड कम से कम 12 अक्षरों का और पुराने से अलग होना चाहिए।'
+        : 'Choose a new password of at least 12 characters that differs from the current password.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const result = await changePassword(currentPassword, newPassword);
+      if (!result.success) {
+        setLoginError(result.message || 'Password could not be updated.');
+        return;
+      }
+      setChangeNotice(result.message || (lang === 'hi' ? 'पासवर्ड अपडेट हो गया।' : 'Password updated.'));
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : 'Password could not be updated.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="max-w-xl mx-auto px-4 space-y-6 animate-fade-in pb-16 pt-4">
       {/* AUTH REDIRECT NOTICE BANNER */}
@@ -207,6 +243,62 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
               ? 'सफलतापूर्वक लॉगिन करने के बाद आप स्वचालित रूप से अपने गंतव्य पर पहुँच जाएंगे।'
               : 'After successful login, you will be automatically returned to your destination.'}
           </p>
+        </div>
+      )}
+      {authMode === 'change_password' && (
+        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-pink-100 shadow-xl space-y-6">
+          <div className="text-center space-y-1">
+            <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-2">
+              <KeyRound className="w-6 h-6" />
+            </div>
+            <h2 className="text-2xl font-black text-[#2A1B3D]">
+              {lang === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}
+            </h2>
+            <p className="text-xs text-stone-500">
+              {lang === 'hi' ? 'पासवर्ड बदलने पर दूसरे डिवाइस से साइन आउट होगा।' : 'Changing your password signs out your other sessions.'}
+            </p>
+          </div>
+
+          {loginError && (
+            <div role="alert" className="bg-red-50 p-4 rounded-2xl border border-red-200 text-xs font-bold text-red-700 text-center">
+              ❌ {loginError}
+            </div>
+          )}
+          {changeNotice && (
+            <div role="status" className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 text-xs font-bold text-emerald-700 text-center">
+              {changeNotice}
+            </div>
+          )}
+
+          <form onSubmit={handleChangePassword} className="space-y-4 text-xs font-bold">
+            <div>
+              <label htmlFor="currentPassword" className="block text-stone-700 mb-1">
+                {lang === 'hi' ? 'मौजूदा पासवर्ड' : 'Current Password'}
+              </label>
+              <input id="currentPassword" name="currentPassword" type="password" autoComplete="current-password" maxLength={128}
+                value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}
+                className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3.5 text-sm text-[#2A1B3D]" required />
+            </div>
+            <div>
+              <label htmlFor="newPassword" className="block text-stone-700 mb-1">
+                {lang === 'hi' ? 'नया पासवर्ड' : 'New Password'}
+              </label>
+              <input id="newPassword" name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128}
+                value={newPassword} onChange={event => setNewPassword(event.target.value)}
+                className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3.5 text-sm text-[#2A1B3D]" required />
+            </div>
+            <div>
+              <label htmlFor="confirmPassword" className="block text-stone-700 mb-1">
+                {lang === 'hi' ? 'नए पासवर्ड की पुष्टि करें' : 'Confirm New Password'}
+              </label>
+              <input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128}
+                value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)}
+                className="w-full bg-stone-50 border border-stone-200 rounded-2xl p-3.5 text-sm text-[#2A1B3D]" required />
+            </div>
+            <button type="submit" disabled={isSubmitting} className="w-full py-4 bg-[#E91E63] hover:bg-[#D81B60] text-white font-black rounded-2xl shadow-lg transition disabled:opacity-50">
+              {isSubmitting ? (lang === 'hi' ? 'अपडेट हो रहा है...' : 'Updating...') : (lang === 'hi' ? 'पासवर्ड अपडेट करें' : 'Update Password')}
+            </button>
+          </form>
         </div>
       )}
 
@@ -670,7 +762,6 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
               ❌ {loginError}
             </div>
           )}
-
           {!resetRequestId ? (
             <Link
               to={getPathForTab('forgot_password')}

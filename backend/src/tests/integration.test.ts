@@ -622,10 +622,11 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     const advanceSaved = await Order.findByIdAndUpdate(advanceOrder._id, {
       $set: { status: 'delivered', paymentMethod: 'partial_advance', paymentStatus: 'advance_paid', advancePaid: 200 }
     }, { new: true });
-    const advanceCash = await request(app)
-      .patch(`/api/v1/orders/${advanceOrder._id}/cash-payment`)
-      .set(auth(sakhiToken));
-    expect(advanceCash.status).toBe(200);
+    const advanceCashResults = await Promise.all([
+      request(app).patch(`/api/v1/orders/${advanceOrder._id}/cash-payment`).set(auth(sakhiToken)),
+      request(app).patch(`/api/v1/orders/${advanceOrder._id}/cash-payment`).set(auth(sakhiToken))
+    ]);
+    expect(advanceCashResults.map(response => response.status).sort()).toEqual([200, 409]);
     expect((await Order.findById(advanceOrder._id))!.cashReceivedAmount)
       .toBe(Math.max(0, Math.round((advanceSaved!.totalAmount - advanceSaved!.advancePaid) * 100) / 100));
     expect(await Payment.countDocuments({ orderId: String(advanceOrder._id) })).toBe(1);
@@ -650,6 +651,47 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       if (previousEnabled === undefined) delete process.env.RAZORPAY_ENABLED;
       else process.env.RAZORPAY_ENABLED = previousEnabled;
     }
+  });
+
+  test('password change verifies the current secret, rotates the session, and revokes older sessions', async () => {
+    const currentPassword = 'Current-Password-123';
+    const newPassword = 'Replacement-Password-456';
+    const user = await User.create({
+      name: 'Password Change Customer',
+      email: 'password-change@test.local',
+      phone: '+910000000099',
+      role: 'customer',
+      passwordHash: await hashPassword(currentPassword),
+      isActive: true
+    });
+    const login = await request(app).post('/api/v1/auth/login').send({
+      emailOrPhone: user.email,
+      password: currentPassword
+    });
+    expect(login.status).toBe(200);
+    const oldToken = login.body.accessToken as string;
+    const oldCookie = String(login.headers['set-cookie']).split(';')[0];
+
+    const wrongPassword = await request(app)
+      .post('/api/v1/auth/password/change')
+      .set(auth(oldToken))
+      .send({ currentPassword: 'Not-the-current-password', newPassword });
+    expect(wrongPassword.status).toBe(400);
+    expect(await verifyPassword(currentPassword, (await User.findById(user._id).select('+passwordHash'))!.passwordHash!)).toBe(true);
+
+    const changed = await request(app)
+      .post('/api/v1/auth/password/change')
+      .set(auth(oldToken))
+      .send({ currentPassword, newPassword });
+    expect(changed.status).toBe(200);
+    expect(changed.body).not.toHaveProperty('passwordHash');
+    expect((await request(app).get('/api/v1/auth/me').set(auth(oldToken))).status).toBe(401);
+    expect((await request(app).get('/api/v1/auth/me').set(auth(changed.body.accessToken))).status).toBe(200);
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', oldCookie)).status).toBe(401);
+
+    const changedUser = await User.findById(user._id).select('+passwordHash');
+    expect(await verifyPassword(newPassword, changedUser!.passwordHash!)).toBe(true);
+    expect(await verifyPassword(currentPassword, changedUser!.passwordHash!)).toBe(false);
   });
 
   test('9 blocked token and tokenVersion; refresh reuse tested if configured', async () => {

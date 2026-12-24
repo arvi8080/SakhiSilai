@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { LocationSelectorModal } from './LocationSelectorModal';
 import { ProfilePhotoControl } from './ProfilePhotoControl';
 import { getPathForTab } from '../../routing/routes';
-import { Scissors, Menu, X, LogIn, UserPlus, LogOut, LayoutDashboard, Moon, Sun } from 'lucide-react';
+import { Scissors, Menu, X, LogIn, UserPlus, LogOut, LayoutDashboard, Moon, Sun, KeyRound } from 'lucide-react';
 
 interface NavbarProps {
   setActiveTab: (tab: string) => void;
@@ -96,6 +96,15 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
               {isLoggedIn ? (
                 <div className="flex items-center gap-2">
                   <ProfilePhotoControl className="hidden h-9 w-9 sm:block" />
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('change_password')}
+                    aria-label={lang === 'hi' ? 'पासवर्ड बदलें' : 'Change password'}
+                    title={lang === 'hi' ? 'पासवर्ड बदलें' : 'Change password'}
+                    className="hidden h-9 w-9 items-center justify-center rounded-full text-stone-600 transition hover:bg-pink-50 hover:text-[#E91E63] sm:flex"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                  </button>
                   <button
                     onClick={() => setActiveTab(currentRole === 'tailor' ? 'tailor_dashboard' : 'dashboard')}
                     aria-label={lang === 'hi' ? 'डैशबोर्ड' : 'Dashboard'}
@@ -206,15 +215,26 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
               {lang === 'hi' ? 'संपर्क करें' : 'Contact Us'}
             </button>
             {isLoggedIn ? (
-              <button
-                onClick={() => {
-                  setActiveTab(currentRole === 'tailor' ? 'tailor_dashboard' : 'dashboard');
-                  setIsMobileMenuOpen(false);
-                }}
-                className="w-full text-left py-2 px-3 bg-pink-50 text-[#E91E63] font-black rounded-xl"
-              >
-                {lang === 'hi' ? 'मेरा डैशबोर्ड' : 'My Dashboard'}
-              </button>
+              <>
+                <button
+                  onClick={() => {
+                    setActiveTab(currentRole === 'tailor' ? 'tailor_dashboard' : 'dashboard');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full text-left py-2 px-3 bg-pink-50 text-[#E91E63] font-black rounded-xl"
+                >
+                  {lang === 'hi' ? 'मेरा डैशबोर्ड' : 'My Dashboard'}
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveTab('change_password');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full text-left py-2 px-3 hover:bg-pink-50 rounded-xl"
+                >
+                  {lang === 'hi' ? 'पासवर्ड बदलें' : 'Change password'}
+                </button>
+              </>
             ) : (
               <button
                 onClick={() => {

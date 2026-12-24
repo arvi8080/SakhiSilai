@@ -337,7 +337,7 @@ tailorRouter.delete('/:id/gallery/:imageIndex', requireAuth, requireRole('tailor
   }
   const updated = await SakhiProfile.findOneAndUpdate(
     { _id: id, user: auth.userId, isApproved: true, galleryImages },
-    { $set: { galleryImages: galleryImages.filter((_, index) => index !== imageIndex) } },
+    { $set: { galleryImages: galleryImages.filter((image: string, index: number) => index !== imageIndex) } },
     { new: true, runValidators: true }
   ).populate('user', 'name phone avatar role isActive isBlocked').lean();
   if (!isActiveApprovedProfile(updated)) {

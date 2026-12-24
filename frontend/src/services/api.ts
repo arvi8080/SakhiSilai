@@ -952,6 +952,20 @@ export async function refreshAuthSessionApi() {
   return result as { success: true; accessToken: string };
 }
 
+export async function changePasswordApi(currentPassword: string, newPassword: string): Promise<{ message: string }> {
+  const res = await authenticatedFetch(`${API_BASE_URL}/auth/password/change`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword })
+  });
+  const result = await res.json();
+  if (!res.ok || !result.success || typeof result.accessToken !== 'string' || typeof result.message !== 'string') {
+    throw new Error(result.message || 'Password could not be updated.');
+  }
+  setAccessToken(result.accessToken);
+  return { message: result.message };
+}
+
 export async function logoutApi() {
   await fetch(`${API_BASE_URL}/auth/logout`, {
     method: 'POST',

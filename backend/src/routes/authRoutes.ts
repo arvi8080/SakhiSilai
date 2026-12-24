@@ -16,6 +16,7 @@ import { rateLimit } from '../middleware/rateLimit.js';
 export const authRouter = Router();
 const passwordResetRequestRateLimit = rateLimit(10, 15 * 60_000);
 const passwordResetConfirmRateLimit = rateLimit(10, 60 * 60_000);
+const passwordChangeRateLimit = rateLimit(5, 15 * 60_000);
 
 const phoneSchema = z.string().regex(/^\+?[0-9]{10,15}$/);
 const requestOtpSchema = z.object({
@@ -31,6 +32,13 @@ const passwordResetConfirmSchema = z.object({
   code: z.string().regex(/^[0-9]{6}$/),
   newPassword: z.string().min(12).max(128)
 }).strict();
+const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(12).max(128)
+}).strict().refine(input => input.currentPassword !== input.newPassword, {
+  path: ['newPassword'],
+  message: 'New password must be different from the current password.'
+});
 const verifyOtpSchema = z.object({
   requestId: z.string().regex(/^[a-f0-9]{24}$/i),
   phone: phoneSchema,
@@ -554,6 +562,70 @@ authRouter.post('/password-reset/confirm', passwordResetConfirmRateLimit, asyncH
     ip: req.ip
   });
   res.json({ success: true, message: 'Password updated. Sign in with your new password.' });
+}));
+
+authRouter.post('/password/change', requireAuth, passwordChangeRateLimit, asyncHandler(async (req: Request, res: Response) => {
+  const input = passwordChangeSchema.parse(req.body);
+  const auth = (req as AuthenticatedRequest).auth!;
+  const user = await User.findById(auth.userId).select('+passwordHash +tokenVersion');
+  if (!user || !user.passwordHash || !user.isActive || user.isBlocked) {
+    res.status(400).json({ success: false, message: 'Password changes are unavailable for this account.', code: 'PASSWORD_CHANGE_UNAVAILABLE' });
+    return;
+  }
+  if (!await verifyPassword(input.currentPassword, user.passwordHash)) {
+    res.status(400).json({ success: false, message: 'Current password is incorrect.', code: 'CURRENT_PASSWORD_INVALID' });
+    return;
+  }
+
+  const passwordHash = await hashPassword(input.newPassword);
+  const session = await mongoose.startSession();
+  let updated = false;
+  try {
+    await session.withTransaction(async () => {
+      const savedUser = await User.findOneAndUpdate(
+        {
+          _id: auth.userId,
+          tokenVersion: auth.tokenVersion,
+          isActive: true,
+          isBlocked: { $ne: true }
+        },
+        {
+          $set: { passwordHash, failedLoginAttempts: 0 },
+          $unset: { lockUntil: 1 },
+          $inc: { tokenVersion: 1 }
+        },
+        { returnDocument: 'after', runValidators: true, session }
+      );
+      if (!savedUser) return;
+      await RefreshToken.updateMany(
+        { user: auth.userId, revokedAt: null },
+        { $set: { revokedAt: new Date() } },
+        { session }
+      );
+      updated = true;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  if (!updated) {
+    res.status(409).json({ success: false, message: 'Your session changed. Sign in again and retry.', code: 'SESSION_CHANGED' });
+    return;
+  }
+
+  await writeAudit({
+    actor: auth.userId,
+    action: 'auth.password-change',
+    entity: 'User',
+    entityId: auth.userId,
+    ip: req.ip
+  });
+  const replacement = await issueSession(res, auth.userId, user.role as 'customer' | 'sakhi' | 'admin');
+  res.json({
+    success: true,
+    message: 'Password updated. Other sessions were signed out.',
+    accessToken: replacement.accessToken
+  });
 }));
 
 authRouter.post('/admin/login', asyncHandler(async (req, res) => {

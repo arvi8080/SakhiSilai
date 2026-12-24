@@ -13,6 +13,7 @@ import {
   fetchAdminServiceCatalogApi,
   saveAdminServiceCatalogApi,
   loginUserApi,
+  changePasswordApi,
   requestPasswordResetApi,
   confirmPasswordResetApi,
   registerTailorApi,
@@ -109,6 +110,26 @@ describe('email and password auth API paths', () => {
       body: JSON.stringify({ emailOrPhone: 'test@example.com', password: 'Test-Password-123' }),
       credentials: 'include'
     });
+  });
+
+  it('changes the authenticated password and replaces the in-memory access token', async () => {
+    setAccessToken('old-access-token');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      message: 'Password updated.',
+      accessToken: 'replacement-access-token'
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(changePasswordApi('old-password', 'new-password-long-enough'))
+      .resolves.toEqual({ message: 'Password updated.' });
+    expect(fetchMock).toHaveBeenCalledWith(`${API_BASE_URL}/auth/password/change`, expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ currentPassword: 'old-password', newPassword: 'new-password-long-enough' }),
+      credentials: 'include'
+    }));
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get('authorization'))
+      .toBe('Bearer old-access-token');
   });
 
   describe('phone OTP password recovery API', () => {
