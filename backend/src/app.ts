@@ -23,6 +23,7 @@ import { requestLogger } from './config/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { noSqlSanitizer, xssSanitizer } from './middleware/security.js';
 import { mongoHealthCheck } from './data/mongo.js';
+import { setupSwagger } from './config/swagger.js';
 
 function parseAllowedOrigins(value: string): Set<string> {
   const origins = value.split(',').map(origin => origin.trim()).filter(Boolean);
@@ -181,6 +182,7 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
   app.use('/api/v1/sakhis', sakhiRouter);
   app.use('/api/v1/waitlist', waitlistRouter);
 
+  setupSwagger(app, (environment as { TRUST_PROXY_DIAGNOSTICS?: string }).TRUST_PROXY_DIAGNOSTICS === 'true');
   app.use(notFoundHandler);
   app.use(errorHandler);
 
