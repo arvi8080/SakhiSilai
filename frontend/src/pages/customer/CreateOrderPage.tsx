@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Loader2, MapPin, Ruler, Scissors } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Loader2, MapPin, Minus, Plus, Ruler, Scissors } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -41,6 +41,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
   const [servicesLoading, setServicesLoading] = useState(true);
   const [servicesUnavailable, setServicesUnavailable] = useState(false);
   const [quantity, setQuantity] = useState(1);
+  const [quantityDraft, setQuantityDraft] = useState('1');
   const [pincode, setPincode] = useState(initialPincode || '');
   const [address, setAddress] = useState('');
   const [requiredDate, setRequiredDate] = useState(tomorrow);
@@ -54,6 +55,7 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
   const [quoteRetry, setQuoteRetry] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
+  const [submitErrorMessage, setSubmitErrorMessage] = useState('');
   const requestId = useRef(0);
   const idempotencyKey = useRef(crypto.randomUUID());
   const selectedDesign = availableDesigns.find(design => design.id === designId);
@@ -185,8 +187,9 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
         requiredDate
       }, idempotencyKey.current);
       onOrderCreated(order.id);
-    } catch {
+    } catch (error) {
       setSubmitFailed(true);
+      setSubmitErrorMessage(error instanceof Error ? error.message : '');
     } finally {
       setSubmitting(false);
     }
@@ -237,10 +240,60 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
           )}
           <div>
             <label htmlFor="booking-quantity" className="mb-1 block text-sm font-semibold">{t('bookingQuantity')}</label>
-            <input id="booking-quantity" type="number" inputMode="numeric" min={1} max={100} step={1} value={quantity} onChange={event => {
-              const next = Number(event.target.value);
-              if (Number.isInteger(next) && next >= 1 && next <= 100) setQuantity(next);
-            }} className="min-h-12 w-full rounded-xl border border-stone-300 px-3 text-base" />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label={lang === 'hi' ? 'संख्या घटाएं' : 'Decrease quantity'}
+                disabled={quantity <= 1}
+                onClick={() => {
+                  const next = Math.max(1, quantity - 1);
+                  setQuantity(next);
+                  setQuantityDraft(String(next));
+                }}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-stone-800 hover:bg-stone-100 disabled:opacity-40"
+              >
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <input
+                id="booking-quantity"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={100}
+                step={1}
+                value={quantityDraft}
+                onChange={event => {
+                  const raw = event.target.value;
+                  setQuantityDraft(raw);
+                  const next = Number(raw);
+                  if (raw !== '' && Number.isInteger(next) && next >= 1 && next <= 100) {
+                    setQuantity(next);
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number(quantityDraft);
+                  const clamped = Number.isFinite(parsed) && parsed >= 1
+                    ? Math.min(100, Math.round(parsed))
+                    : 1;
+                  setQuantity(clamped);
+                  setQuantityDraft(String(clamped));
+                }}
+                className="min-h-12 w-full rounded-xl border border-stone-300 px-3 text-center text-base font-bold"
+              />
+              <button
+                type="button"
+                aria-label={lang === 'hi' ? 'संख्या बढ़ाएं' : 'Increase quantity'}
+                disabled={quantity >= 100}
+                onClick={() => {
+                  const next = Math.min(100, quantity + 1);
+                  setQuantity(next);
+                  setQuantityDraft(String(next));
+                }}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-stone-800 hover:bg-stone-100 disabled:opacity-40"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
           {servicesLoading || quoteLoading ? (
             <div role="status" aria-live="polite" className="space-y-2 rounded-xl bg-stone-100 p-4">
@@ -327,7 +380,18 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
           <p className="text-sm text-stone-600">{t('bookingPaymentNote')}</p>
         </section>
 
-        {submitFailed && <p role="alert" aria-live="polite" className="text-sm font-semibold text-red-700">{t('bookingOrderFailed')}</p>}
+        {submitFailed && (
+          <p role="alert" aria-live="polite" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
+            {t('bookingOrderFailed')}{submitErrorMessage ? `: ${submitErrorMessage}` : ''}
+          </p>
+        )}
+        {(!quote || !/^\d{6}$/.test(pincode) || address.trim().length < 5 || requiredDate < tomorrow()) && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+            {lang === 'hi'
+              ? 'ऑर्डर पूरा करने के लिए: 6 अंकों का पिनकोड, सही कोटेशन मूल्य, कम से कम 5 अक्षरों का पूरा पता, और आगे की तारीख चुनें।'
+              : 'To place your order: enter a valid 6-digit pincode, wait for the price quote, add a full address (min 5 characters), and pick a future date.'}
+          </p>
+        )}
         <button type="submit" disabled={submitting || !quote || quote.quantity !== quantity || !/^\d{6}$/.test(pincode) || address.trim().length < 5 || requiredDate < tomorrow()} className="flex min-h-14 w-full items-center justify-between rounded-2xl bg-[#D9534F] px-5 text-base font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50">
           <span>{submitting ? t('bookingSubmitting') : t('placeOrderBtn')}</span>
           <span className="flex items-center gap-2">₹{quote?.total ?? '—'}{submitting ? <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" /> : <ArrowRight aria-hidden="true" className="h-5 w-5" />}</span>
@@ -338,9 +402,16 @@ const CreateOrderForm: React.FC<CreateOrderPageProps & { sakhi: TailorProfile }>
 };
 
 export const CreateOrderPage: React.FC<CreateOrderPageProps> = props => {
-  const { tailors } = useData();
+  const { tailors, tailorsLoading } = useData();
   const sakhi = tailors.find(item => item.id === props.tailorId);
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  if (!sakhi && tailorsLoading) {
+    return (
+      <div role="status" className="mx-auto max-w-xl rounded-2xl border border-stone-200 bg-white p-8 text-center font-bold text-stone-600">
+        {lang === 'hi' ? 'सखी की जानकारी लोड हो रही है...' : 'Loading Sakhi details...'}
+      </div>
+    );
+  }
   if (!sakhi) {
     return <div role="alert" className="mx-auto max-w-xl rounded-2xl border border-amber-300 bg-amber-50 p-6 text-center">
       <p className="font-bold text-stone-900">{t('bookingSakhiUnavailable')}</p>

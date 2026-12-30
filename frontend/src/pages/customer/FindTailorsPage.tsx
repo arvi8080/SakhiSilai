@@ -175,9 +175,13 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
 
         {pincodeNeedsCategory && (
           <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-            {lang === 'hi'
-              ? `पिनकोड ${activePincode} की उपलब्धता जाँचने के लिए कृपया ऊपर से एक सिलाई सेवा भी चुनें।`
-              : `Please also select a stitching service above to check Sakhi availability for pincode ${activePincode}.`}
+            {category === 'all'
+              ? (lang === 'hi'
+                ? `पिनकोड ${activePincode} की उपलब्धता जाँचने के लिए कृपया ऊपर से एक सिलाई सेवा भी चुनें।`
+                : `Please also select a stitching service above to check Sakhi availability for pincode ${activePincode}.`)
+              : (lang === 'hi'
+                ? `अभी इस सेवा के लिए पिनकोड ${activePincode} की जाँच उपलब्ध नहीं है। आप नीचे उपलब्ध सभी सत्यापित दर्जियां देख सकते हैं।`
+                : `Pincode availability check for ${activePincode} is not available for this service yet. You can still browse verified tailors below.`)}
           </p>
         )}
 

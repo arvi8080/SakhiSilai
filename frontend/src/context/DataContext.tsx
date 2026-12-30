@@ -166,7 +166,14 @@ export function mapServerOrder(input: unknown): Order {
   };
 }
 
-const normalizeCategories = (categories: ServiceCategory[]): ServiceCategory[] => {
+const normalizeCategories = (categories: ServiceCategory[], includeFallback = false): ServiceCategory[] => {
+  if (!includeFallback && categories.length > 0) {
+    return categories.map(category =>
+      category.id === 'kids' && category.nameEn === 'Kids Clothing'
+        ? { ...category, nameEn: 'Kids' }
+        : category
+    );
+  }
   const merged = new Map(INITIAL_CATEGORIES.map(category => [category.id, category]));
   categories.forEach(category => {
     const normalized = category.id === 'kids' && category.nameEn === 'Kids Clothing'

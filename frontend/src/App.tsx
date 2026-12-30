@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
-import { LanguageProvider } from './context/LanguageContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { Navbar } from './components/common/Navbar';
 import { Footer } from './components/common/Footer';
 import { getPathForTab, getTabForPath } from './routing/routes';
@@ -55,6 +55,7 @@ const AppContent: React.FC = () => {
     setPendingTailorId,
     setRedirectNotice
   } = useAuth();
+  const { lang } = useLanguage();
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -378,14 +379,16 @@ const AppContent: React.FC = () => {
             )
           )}
           {activeTab === 'not_found' && (
-            <div className="mx-auto my-16 max-w-xl space-y-4 text-center">
-              <h1 className="text-3xl font-black text-stone-900">Page not found</h1>
+            <div className="mx-auto my-16 max-w-xl space-y-4 px-4 text-center">
+              <h1 className="text-3xl font-black text-stone-900">
+                {lang === 'hi' ? 'पेज नहीं मिला' : 'Page not found'}
+              </h1>
               <button
                 type="button"
                 onClick={() => handleNavigate('home')}
                 className="rounded-xl bg-[#1B4D3E] px-5 py-3 font-bold text-white"
               >
-                Return home
+                {lang === 'hi' ? 'होम पर वापस जाएं' : 'Return home'}
               </button>
             </div>
           )}

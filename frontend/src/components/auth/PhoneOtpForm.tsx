@@ -3,6 +3,7 @@ import type { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
 import { ArrowRight, LoaderCircle, RefreshCw } from 'lucide-react';
 import { firebaseConfigured, firebaseProjectId, getFirebaseAuth } from '../../config/firebase';
 import { firebaseErrorMessage, logFirebaseAuthError } from './firebaseAuthErrors';
+import { useLanguage } from '../../context/LanguageContext';
 import type { UserRole } from '../../types';
 
 interface PhoneOtpFormProps {
@@ -45,6 +46,8 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
   onAuthenticate,
   onAuthenticated
 }) => {
+  const { lang } = useLanguage();
+  const isHi = lang === 'hi';
   const phone = initialPhone;
   const name = initialName;
   const [code, setCode] = useState('');
@@ -169,45 +172,47 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
   };
 
   return (
-    <section className="space-y-4 border-t border-stone-100 pt-5" aria-label="Phone OTP sign in">
+    <section className="space-y-4 border-t border-stone-100 pt-5" aria-label={isHi ? 'फ़ोन OTP लॉगिन' : 'Phone OTP sign in'}>
       <div className="text-center">
-        <p className="text-[11px] font-black uppercase tracking-wide text-stone-400">Or continue with phone</p>
-        <h3 className="mt-1 text-lg font-black text-[#2A1B3D]">Phone number OTP</h3>
-        <p className="mt-1 text-xs text-stone-500">A secure verification code will be sent by Firebase.</p>
+        <p className="text-[11px] font-black uppercase tracking-wide text-stone-400">
+          {isHi ? 'या मोबाइल नंबर से जारी रखें' : 'Or continue with phone'}
+        </p>
+        <h3 className="mt-1 text-lg font-black text-[#2A1B3D]">
+          {isHi ? 'मोबाइल नंबर OTP' : 'Phone number OTP'}
+        </h3>
+        <p className="mt-1 text-xs text-stone-500">
+          {isHi ? 'Firebase द्वारा आपके नंबर पर एक सुरक्षित OTP भेजा जाएगा।' : 'A secure verification code will be sent by Firebase.'}
+        </p>
       </div>
 
       {!firebaseConfigured && (
         <p role="status" className="rounded-xl bg-amber-50 p-3 text-center text-xs font-bold text-amber-800">
-          Phone OTP is unavailable until Firebase web settings are configured.
+          {isHi ? 'Firebase कॉन्फ़िगर न होने के कारण अभी OTP लॉगिन उपलब्ध नहीं है।' : 'Phone OTP is unavailable until Firebase web settings are configured.'}
         </p>
       )}
 
       {signup && (
         <div className="space-y-3">
           <label className="block text-xs font-bold text-stone-700">
-            Your name
+            {isHi ? 'आपका नाम (ऊपर वाले फॉर्म से जुड़ा)' : 'Your name (synced with form above)'}
             <input
               type="text"
               value={name}
               onChange={event => {
                 onNameChange(event.target.value);
               }}
-              aria-describedby="otp-signup-name-help"
               className="mt-1 w-full rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm text-[#2A1B3D]"
             />
           </label>
-          <p id="otp-signup-name-help" className="text-[11px] text-stone-500">
-            Use the name entered above in the registration form.
-          </p>
           <label className="block text-xs font-bold text-stone-700">
-            Account type
+            {isHi ? 'खाता प्रकार' : 'Account type'}
             <select
               value={role}
               onChange={event => setRole(event.target.value as 'customer' | 'sakhi')}
               className="mt-1 w-full rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm text-[#2A1B3D]"
             >
-              <option value="customer">Customer</option>
-              <option value="sakhi">Sakhi / tailor</option>
+              <option value="customer">{isHi ? 'ग्राहक (Customer)' : 'Customer'}</option>
+              <option value="sakhi">{isHi ? 'सखी / दर्जी (Sakhi / Tailor)' : 'Sakhi / tailor'}</option>
             </select>
           </label>
         </div>
@@ -221,7 +226,9 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
 
       {!confirmation ? (
         <form onSubmit={event => { event.preventDefault(); void sendCode(); }} className="space-y-3">
-          <label htmlFor="firebasePhone" className="block text-xs font-bold text-stone-700">Indian mobile number</label>
+          <label htmlFor="firebasePhone" className="block text-xs font-bold text-stone-700">
+            {isHi ? 'भारतीय मोबाइल नंबर' : 'Indian mobile number'}
+          </label>
           <div className="flex gap-2">
             <span className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 text-sm font-bold text-stone-500">+91</span>
             <input
@@ -246,16 +253,24 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
             disabled={!firebaseConfigured || isSending || cooldown > 0}
             className="w-full rounded-2xl bg-[#1B4D3E] py-3.5 text-xs font-black text-white transition hover:bg-[#133A2E] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSending ? <span className="inline-flex items-center gap-2"><LoaderCircle className="h-4 w-4 animate-spin" /> Sending code...</span> : 'Send OTP'}
+            {isSending
+              ? <span className="inline-flex items-center gap-2"><LoaderCircle className="h-4 w-4 animate-spin" /> {isHi ? 'OTP भेजा जा रहा है...' : 'Sending code...'}</span>
+              : (isHi ? 'OTP भेजें' : 'Send OTP')}
           </button>
         </form>
       ) : (
         <form onSubmit={verifyCode} className="space-y-3">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <p className="font-bold text-stone-600">Code sent to <strong className="text-[#2A1B3D]">{phone}</strong></p>
-            <button type="button" onClick={changePhone} className="font-black text-[#E91E63] underline">Change number</button>
+            <p className="font-bold text-stone-600">
+              {isHi ? 'OTP भेजा गया:' : 'Code sent to'} <strong className="text-[#2A1B3D]">{phone}</strong>
+            </p>
+            <button type="button" onClick={changePhone} className="font-black text-[#E91E63] underline">
+              {isHi ? 'नंबर बदलें' : 'Change number'}
+            </button>
           </div>
-          <label htmlFor="firebaseOtp" className="block text-xs font-bold text-stone-700">Six-digit OTP</label>
+          <label htmlFor="firebaseOtp" className="block text-xs font-bold text-stone-700">
+            {isHi ? '6 अंकों का OTP' : 'Six-digit OTP'}
+          </label>
           <input
             id="firebaseOtp"
             type="text"
@@ -274,7 +289,9 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
             disabled={isVerifying || code.length !== 6}
             className="w-full rounded-2xl bg-[#E91E63] py-3.5 text-xs font-black text-white transition hover:bg-[#D81B60] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isVerifying ? <span className="inline-flex items-center gap-2"><LoaderCircle className="h-4 w-4 animate-spin" /> Verifying...</span> : <span className="inline-flex items-center gap-2">Verify OTP <ArrowRight className="h-4 w-4" /></span>}
+            {isVerifying
+              ? <span className="inline-flex items-center gap-2"><LoaderCircle className="h-4 w-4 animate-spin" /> {isHi ? 'सत्यापित हो रहा है...' : 'Verifying...'}</span>
+              : <span className="inline-flex items-center gap-2">{isHi ? 'OTP सत्यापित करें' : 'Verify OTP'} <ArrowRight className="h-4 w-4" /></span>}
           </button>
           <button
             type="button"
@@ -283,7 +300,9 @@ export const PhoneOtpForm: React.FC<PhoneOtpFormProps> = ({
             className="flex w-full items-center justify-center gap-2 py-2 text-xs font-bold text-stone-600 disabled:opacity-50"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            {cooldown > 0 ? `Resend OTP in ${cooldown}s` : 'Resend OTP'}
+            {cooldown > 0
+              ? (isHi ? `${cooldown} सेकंड में फिर भेजें` : `Resend OTP in ${cooldown}s`)
+              : (isHi ? 'OTP फिर भेजें' : 'Resend OTP')}
           </button>
         </form>
       )}

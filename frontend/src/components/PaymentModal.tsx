@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   QrCode,
   CreditCard,
   Banknote,
   CheckCircle2,
   ShieldCheck,
+  Loader2,
   X,
   ArrowRight
 } from 'lucide-react';
@@ -36,6 +38,7 @@ interface PaymentModalProps {
   amount: number;
   tailorName: string;
   initialMethod?: 'cod' | 'upi' | 'partial_advance';
+  lang?: 'en' | 'hi' | 'mr';
   onPaymentSuccess?: (paymentRecord: any) => void;
   onCashPaymentSelected?: () => void;
 }
@@ -48,9 +51,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   amount,
   tailorName,
   initialMethod = 'upi',
+  lang = 'en',
   onPaymentSuccess,
   onCashPaymentSelected
 }) => {
+  const isHi = lang === 'hi';
   const [selectedMethod, setSelectedMethod] = useState<'cod' | 'upi' | 'partial_advance'>(initialMethod);
   const [isProcessing, setIsProcessing] = useState(false);
   const [completedReceipt, setCompletedReceipt] = useState<any>(null);
@@ -183,8 +188,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
+  const modalContent = (
+    <div
+      onClick={event => {
+        if (event.target === event.currentTarget && !isProcessing) onClose();
+      }}
+      className="fixed inset-0 bg-black/70 backdrop-blur-md flex items-center justify-center p-4 z-[100] animate-fade-in"
+    >
       <div
         ref={dialogRef}
         role="dialog"
@@ -199,15 +209,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <span className="bg-amber-400 text-stone-900 font-extrabold text-[10px] px-2.5 py-0.5 rounded-full uppercase">
-                Order #{orderNumber}
+                {isHi ? 'ऑर्डर' : 'Order'} {orderNumber.startsWith('#') ? orderNumber : `#${orderNumber}`}
               </span>
               <span className="text-amber-200 text-xs font-bold flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                Secure Checkout
+                {isHi ? 'सुरक्षित भुगतान' : 'Secure Checkout'}
               </span>
             </div>
-            <h3 id="payment-dialog-title" className="text-xl font-black text-white mt-1">SakhiSilai Payment</h3>
-            <p id="payment-dialog-description" className="text-xs text-stone-300">Stitching by {tailorName}</p>
+            <h3 id="payment-dialog-title" className="text-xl font-black text-white mt-1">
+              {isHi ? 'सखीसिलाई भुगतान' : 'SakhiSilai Payment'}
+            </h3>
+            <p id="payment-dialog-description" className="text-xs text-stone-300">
+              {isHi ? `सिलाई सखी: ${tailorName}` : `Stitching by ${tailorName}`}
+            </p>
           </div>
 
           <button
@@ -215,7 +229,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             type="button"
             onClick={() => { if (!isProcessing) onClose(); }}
             disabled={isProcessing}
-            aria-label="Close payment dialog"
+            aria-label={isHi ? 'भुगतान विंडो बंद करें' : 'Close payment dialog'}
             className="w-9 h-9 bg-white/15 hover:bg-white/30 text-white rounded-full flex items-center justify-center transition"
           >
             <X className="w-5 h-5" />
@@ -233,31 +247,33 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
               <div>
                 <span className="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase">
-                  Payment Verified
+                  {isHi ? 'भुगतान सत्यापित' : 'Payment Verified'}
                 </span>
                 <h4 className="text-2xl font-black text-stone-900 mt-2">
-                  ₹{completedReceipt.amount} Paid Successfully
+                  {isHi ? `₹${completedReceipt.amount} का भुगतान सफल रहा` : `₹${completedReceipt.amount} Paid Successfully`}
                 </h4>
                 <p className="text-xs text-stone-500 mt-0.5">
-                  Receipt Ref: <strong>{completedReceipt.transactionId}</strong>
+                  {isHi ? 'रसीद संख्या:' : 'Receipt Ref:'} <strong>{completedReceipt.transactionId}</strong>
                 </p>
               </div>
 
               <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 text-xs text-left space-y-2">
                 <div className="flex justify-between border-b border-stone-200 pb-2">
-                  <span className="text-stone-500 font-bold">Payment Method</span>
+                  <span className="text-stone-500 font-bold">{isHi ? 'भुगतान माध्यम' : 'Payment Method'}</span>
                   <span className="font-extrabold text-stone-900 uppercase">
                     {completedReceipt.paymentMethod}
                   </span>
                 </div>
                 <div className="flex justify-between border-b border-stone-200 pb-2">
-                  <span className="text-stone-500 font-bold">Payment Status</span>
+                  <span className="text-stone-500 font-bold">{isHi ? 'भुगतान स्थिति' : 'Payment Status'}</span>
                   <span className="font-extrabold text-emerald-700 uppercase">
-                    {completedReceipt.paymentStatus === 'advance_paid' ? 'Advance Paid' : 'Fully Paid'}
+                    {completedReceipt.paymentStatus === 'advance_paid'
+                      ? (isHi ? 'अग्रिम भुगतान हुआ' : 'Advance Paid')
+                      : (isHi ? 'पूरा भुगतान हुआ' : 'Fully Paid')}
                   </span>
                 </div>
                 <div className="flex justify-between border-b border-stone-200 pb-2">
-                  <span className="text-stone-500 font-bold">Date & Time</span>
+                  <span className="text-stone-500 font-bold">{isHi ? 'तारीख व समय' : 'Date & Time'}</span>
                   <span className="font-medium text-stone-700">
                     {new Date(completedReceipt.timestamp).toLocaleString()}
                   </span>
@@ -269,22 +285,26 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 onClick={onClose}
                 className="w-full py-3.5 bg-[#1B4D3E] hover:bg-[#133A2E] text-white font-extrabold text-xs rounded-2xl shadow-lg transition"
               >
-                Done & Return to Dashboard
+                {isHi ? 'पूर्ण और वापस जाएं' : 'Done & Return to Dashboard'}
               </button>
             </div>
           ) : cashPending ? (
             <div role="status" aria-live="polite" className="space-y-5 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-center">
               <Banknote className="mx-auto h-10 w-10 text-amber-700" aria-hidden="true" />
-              <h4 className="text-lg font-extrabold text-amber-950">Cash payment is pending</h4>
+              <h4 className="text-lg font-extrabold text-amber-950">
+                {isHi ? 'नकद भुगतान बाकी है' : 'Cash payment is pending'}
+              </h4>
               <p className="text-sm text-amber-900">
-                Cash of ₹{amount} is due directly to {tailorName} at handover. This is not recorded as received.
+                {isHi
+                  ? `₹${amount} नकद सीधे ${tailorName} को कपड़ा सौंपते समय देना है। यह अभी प्राप्त भुगतान के रूप में दर्ज नहीं है।`
+                  : `Cash of ₹${amount} is due directly to ${tailorName} at handover. This is not recorded as received.`}
               </p>
               <button
                 type="button"
                 onClick={onClose}
                 className="min-h-11 w-full rounded-xl bg-[#1B4D3E] px-4 py-3 text-sm font-bold text-white"
               >
-                Done
+                {isHi ? 'ठीक है' : 'Done'}
               </button>
             </div>
           ) : (
@@ -294,7 +314,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 flex items-center justify-between">
                 <div>
                   <span className="text-[10px] text-stone-400 font-bold uppercase block">
-                    Amount Payable Now
+                    {isHi ? 'अभी देय राशि' : 'Amount Payable Now'}
                   </span>
                   <span className="text-2xl font-black text-[#D9534F]">
                     ₹{currentPayableAmount}
@@ -302,7 +322,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 </div>
                 {selectedMethod === 'partial_advance' && (
                   <span className="text-[10px] font-extrabold bg-amber-100 text-amber-900 px-3 py-1 rounded-full">
-                    Balance ₹{amount - currentPayableAmount} upon handover
+                    {isHi ? `बाकी ₹${amount - currentPayableAmount} सौंपते समय` : `Balance ₹${amount - currentPayableAmount} upon handover`}
                   </span>
                 )}
               </div>
@@ -310,7 +330,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               {/* METHOD SELECTOR TABS */}
               <div className="space-y-2">
                 <label className="text-xs font-extrabold text-stone-900 block">
-                  Select Payment Option:
+                  {isHi ? 'भुगतान विकल्प चुनें:' : 'Select Payment Option:'}
                 </label>
 
                 <div className="grid grid-cols-3 gap-2">
@@ -325,7 +345,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     }`}
                   >
                     <QrCode className="w-5 h-5 text-emerald-700" />
-                    <span className="text-[11px]">UPI Instant QR</span>
+                    <span className="text-[11px]">{isHi ? 'UPI / ऑनलाइन' : 'UPI Instant QR'}</span>
                   </button>
 
                   <button
@@ -339,7 +359,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     }`}
                   >
                     <CreditCard className="w-5 h-5 text-amber-600" />
-                    <span className="text-[11px]">₹200 Advance</span>
+                    <span className="text-[11px]">{isHi ? '₹200 अग्रिम' : '₹200 Advance'}</span>
                   </button>
 
                   <button
@@ -353,7 +373,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     }`}
                   >
                     <Banknote className="w-5 h-5" />
-                    <span className="text-[11px]">Cash Handover</span>
+                    <span className="text-[11px]">{isHi ? 'नकद भुगतान' : 'Cash Handover'}</span>
                   </button>
                 </div>
               </div>
@@ -363,17 +383,21 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 text-xs space-y-2 text-stone-700">
                   <h4 className="font-bold text-stone-900 text-sm flex items-center gap-1.5">
                     <Banknote className="w-4 h-4 text-emerald-700" />
-                    <span>Pay Cash Directly on Fabric Handover / Delivery</span>
+                    <span>{isHi ? 'कपड़ा सौंपते समय नकद भुगतान करें' : 'Pay Cash Directly on Fabric Handover / Delivery'}</span>
                   </h4>
                   <p className="leading-relaxed text-stone-600">
-                    Cash of ₹{amount} is due directly to {tailorName} at fabric handover. Selecting cash does not confirm that payment was received.
+                    {isHi
+                      ? `₹${amount} नकद सीधे ${tailorName} को देना होगा। नकद विकल्प चुनने से भुगतान प्राप्त माना नहीं जाएगा।`
+                      : `Cash of ₹${amount} is due directly to ${tailorName} at fabric handover. Selecting cash does not confirm that payment was received.`}
                   </p>
                 </div>
               ) : (
                 <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 text-sm text-emerald-950 space-y-2">
-                  <h4 className="font-bold">Verified checkout</h4>
+                  <h4 className="font-bold">{isHi ? 'सुरक्षित ऑनलाइन भुगतान' : 'Verified checkout'}</h4>
                   <p className="text-xs leading-relaxed text-emerald-900">
-                    Continue to Razorpay's secure checkout to choose an available payment method. SakhiSilai confirms payment directly with the provider; never share your UPI PIN or OTP.
+                    {isHi
+                      ? 'Razorpay सुरक्षित चेकआउट पर जारी रखें। अपना UPI PIN या OTP कभी किसी के साथ साझा न करें।'
+                      : "Continue to Razorpay's secure checkout to choose an available payment method. SakhiSilai confirms payment directly with the provider; never share your UPI PIN or OTP."}
                   </p>
                 </div>
               )}
@@ -388,10 +412,17 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 className="w-full py-4 bg-[#D9534F] hover:bg-[#C93B37] disabled:opacity-50 text-white font-extrabold text-sm rounded-2xl shadow-xl transition active:scale-95 flex items-center justify-center gap-2"
               >
                 {isProcessing ? (
-                  <span className="animate-pulse">Processing Payment Verification...</span>
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    {isHi ? 'भुगतान जाँचा जा रहा है...' : 'Processing Payment Verification...'}
+                  </span>
                 ) : (
                   <>
-                    <span>{selectedMethod === 'cod' ? 'Confirm cash due at handover' : `Continue to secure checkout · ₹${currentPayableAmount}`}</span>
+                    <span>
+                      {selectedMethod === 'cod'
+                        ? (isHi ? 'सौंपते समय नकद भुगतान चुनें' : 'Confirm cash due at handover')
+                        : (isHi ? `सुरक्षित भुगतान करें · ₹${currentPayableAmount}` : `Continue to secure checkout · ₹${currentPayableAmount}`)}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
@@ -402,4 +433,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
