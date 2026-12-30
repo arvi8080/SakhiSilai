@@ -40,7 +40,7 @@ const createOrderSchema = z.object({
   items: z.array(orderItemSchema).min(1).max(20),
   measurements: z.record(z.string(), z.unknown()),
   fabricProvidedBy: z.enum(['customer', 'sakhi']),
-  referenceImages: z.array(z.string().url()).max(5).optional().default([]),
+  referenceImages: z.array(z.string().url().refine(value => /^https:\/\//i.test(value), 'Reference image URLs must use HTTPS.')).max(5).optional().default([]),
   deadline: z.string().datetime().refine(value => Date.parse(value) > Date.now(), 'Required date must be in the future.'),
   deliveryAddress: z.string().trim().min(5).max(500),
   notes: z.string().trim().max(2000).optional()
@@ -604,7 +604,7 @@ orderRouter.get('/', asyncHandler(async (req, res) => {
   }
 
   const [items, total] = await Promise.all([
-    Order.find(filter).select('+deliveryAddress').populate('service', 'name basePrice category estimatedDays').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    Order.find(filter).select('+deliveryAddress').populate('service', 'name priceMin priceMax basePrice category estimatedDays').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     Order.countDocuments(filter)
   ]);
   res.json({ success: true, data: await Promise.all(items.map(item => visibleOrder(item, auth.role))), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
@@ -641,7 +641,7 @@ orderRouter.get('/offered', requireRole('sakhi', 'tailor'), asyncHandler(async (
 }));
 
 orderRouter.get('/:id', asyncHandler(async (req, res) => {
-  const order = await Order.findById(req.params.id).select('+deliveryAddress').populate('service', 'name basePrice category estimatedDays');
+  const order = await Order.findById(req.params.id).select('+deliveryAddress').populate('service', 'name priceMin priceMax basePrice category estimatedDays');
   if (!order) {
     res.status(404).json({ success: false, message: 'Order not found.', code: 'NOT_FOUND' });
     return;
@@ -664,12 +664,12 @@ orderRouter.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 orderRouter.patch('/:id/cancel', requireRole('customer', 'admin'), asyncHandler(async (req, res) => {
-  const input = z.object({ note: z.string().trim().max(1000).optional() }).parse(req.body);
+  const input = z.object({ note: z.string().trim().max(1000).optional() }).strict().parse(req.body ?? {});
   await transitionOwned(req, res, 'cancelled', input.note);
 }));
 
 orderRouter.patch('/:id/assign', requireRole('admin'), asyncHandler(async (req, res) => {
-  const input = z.object({ sakhiId: objectId, note: z.string().trim().max(1000).optional() }).parse(req.body);
+  const input = z.object({ sakhiId: objectId, note: z.string().trim().max(1000).optional() }).strict().parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
   const session = await mongoose.startSession();
   try {

@@ -12,6 +12,4 @@ const paymentSchema = new Schema({
   timestamp: { type: String, required: true }
 }, { collection: 'payments', versionKey: false });
 
-paymentSchema.index({ transactionId: 1 }, { unique: true });
-
 export const Payment = mongoose.models.Payment || mongoose.model('Payment', paymentSchema);

@@ -24,11 +24,15 @@ const envSchema = z.object({
   NOTIFICATION_PROVIDER: z.enum(['console', 'twilio', 'msg91']).default('console'),
   TWILIO_WHATSAPP_FROM: z.string().optional(),
   RAZORPAY_ENABLED: z.enum(['true', 'false']).default('false'),
+  RAZORPAY_LIVE_MODE: z.enum(['true', 'false']).default('false'),
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
-  SENTRY_DSN: z.string().optional()
-  ,
+  DATA_STORE: z.enum(['mongo']).optional(),
+  SQLITE_PATH: z.string().optional(),
+  FILE_DB_PATH: z.string().optional(),
+  USE_FILE_DB: z.enum(['true', 'false']).optional(),
+  SENTRY_DSN: z.string().optional(),
   TRUST_PROXY: z.string().optional(),
   TRUST_PROXY_DIAGNOSTICS: z.enum(['true', 'false']).default('false')
 });
@@ -64,6 +68,24 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): Environment {
   if (config.RAZORPAY_ENABLED === 'true') {
     if (!config.RAZORPAY_KEY_ID || !config.RAZORPAY_KEY_SECRET || !config.RAZORPAY_WEBHOOK_SECRET) {
       throw new Error('Razorpay credentials are required when RAZORPAY_ENABLED=true');
+    }
+    const isLiveKey = config.RAZORPAY_KEY_ID.startsWith('rzp_live_');
+    if (isLiveKey && config.RAZORPAY_LIVE_MODE !== 'true') {
+      throw new Error('Live Razorpay keys are blocked unless RAZORPAY_LIVE_MODE=true is explicitly set');
+    }
+    if (config.RAZORPAY_LIVE_MODE === 'true' && !isLiveKey) {
+      throw new Error('RAZORPAY_LIVE_MODE=true requires a live Razorpay key (rzp_live_*)');
+    }
+  }
+  if (config.NODE_ENV === 'production') {
+    if (config.USE_FILE_DB === 'true' || config.SQLITE_PATH || config.FILE_DB_PATH || /^(?:file|sqlite):/i.test(config.MONGO_URI)) {
+      throw new Error('File-based or SQLite data stores are forbidden in production');
+    }
+    if (/change[-_]?me|local[-_]?development|example|placeholder/i.test(config.JWT_SECRET)) {
+      throw new Error('JWT_SECRET must be a strong random secret in production');
+    }
+    if (config.OTP_PROVIDER === 'console') {
+      throw new Error('OTP_PROVIDER cannot be console in production; configure twilio or msg91');
     }
   }
   if (config.OTP_PROVIDER === 'twilio' || config.NOTIFICATION_PROVIDER === 'twilio') {

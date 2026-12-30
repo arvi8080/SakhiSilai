@@ -33,6 +33,13 @@ async function main() {
   await db.collection('otprequests').createIndex({ phone: 1, createdAt: -1 });
   await db.collection('otprequests').createIndex({ ipHash: 1, createdAt: -1 });
   await db.collection('otprequests').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  await db.collection('customRequests').createIndex({ id: 1 }, { unique: true });
+  await db.collection('customRequests').createIndex({ customerId: 1, status: 1 });
+  await db.collection('complaints').createIndex({ id: 1 }, { unique: true });
+  await db.collection('complaints').createIndex({ status: 1, createdAt: -1 });
+  await db.collection('notifications').createIndex({ id: 1 }, { unique: true });
+  await db.collection('notifications').createIndex({ targetRole: 1, timestamp: -1 });
+  await db.collection('locations').createIndex({ id: 1 }, { unique: true });
   console.log('Database indexes created');
 }
 

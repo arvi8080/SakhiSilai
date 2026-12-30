@@ -61,7 +61,7 @@ async function createOrder() {
       sakhiId: String(approvedProfile._id),
       deliveryPincode: '226301',
       items: [{ quantity: 2 }],
-      measurements: { chest: 36 },
+      measurements: { chest: 36.75 },
       fabricProvidedBy: 'customer',
       deadline: new Date(Date.now() + 86400000).toISOString(),
       deliveryAddress: 'Test address',
@@ -130,7 +130,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       sakhi: null,
       deliveryPincode: '226301',
       items: [{ title: 'Blouse', quantity: 1 }],
-      measurements: { chest: 36 },
+      measurements: { chest: 36.75 },
       fabricProvidedBy: 'customer',
       referenceImages: ['https://example.test/private-reference.jpg'],
       deadline: new Date(Date.now() + 86400000),
@@ -189,7 +189,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     }
     for (const privateValue of [
       String(customerA._id), customerA.phone, 'Private customer address',
-      'Private order note', 'private-reference.jpg', '36'
+      'Private order note', 'private-reference.jpg', '36.75'
     ]) {
       expect(response.text).not.toContain(privateValue);
     }
@@ -261,7 +261,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       sakhiId: String(approvedProfile._id),
       deliveryPincode: '226301',
       items: [{ quantity: 2 }],
-      measurements: { chest: 36 },
+      measurements: { chest: 36.75 },
       fabricProvidedBy: 'customer',
       deadline: new Date(Date.now() + 86400000).toISOString(),
       deliveryAddress: 'Test address'
@@ -311,7 +311,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
         sakhiId: String(approvedProfile._id),
         deliveryPincode: '226301',
         items: [{ quantity: 1 }],
-        measurements: { chest: 36 },
+        measurements: { chest: 36.75 },
         fabricProvidedBy: 'customer',
         deadline: new Date(Date.now() + 86400000).toISOString(),
         deliveryAddress: 'Race test address'
@@ -776,10 +776,13 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     expect(response.body.data).toHaveLength(2);
     expect(response.body.data[0].tailor).toMatchObject({
       id: String(approvedProfile._id),
-      userId: String(sakhi._id),
       name: 'Approved Sakhi',
       isVerified: true
     });
+    expect(response.body.data[0].tailor).not.toHaveProperty('userId');
+    expect(response.body.data[0].tailor).not.toHaveProperty('phone');
+    expect(response.body.data[0].tailor).not.toHaveProperty('email');
+    expect(response.body.data[0].tailor).not.toHaveProperty('addressApprox');
     expect(response.body.data[0].tier).toBe('same_village');
     expect(response.body.data[1].tier).toBe('nearby_area');
   });
@@ -1330,7 +1333,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
     const verified = await agent.post('/api/v1/auth/verify-otp').send({ requestId: otp.body.requestId, phone, code: sent.get(phone), role: 'customer', name: 'Response Privacy' });
     const refreshed = await agent.post('/api/v1/auth/refresh');
     const me = await agent.get('/api/v1/auth/me').set(auth(verified.body.accessToken));
-    const updated = await agent.patch('/api/v1/auth/update-me').set(auth(verified.body.accessToken)).send({ name: 'Response Privacy Updated' });
+    const updated = await agent.patch('/api/v1/auth/me').set(auth(verified.body.accessToken)).send({ name: 'Response Privacy Updated' });
     const adminLogin = await request(app).post('/api/v1/auth/admin/login').send({ identifier: admin.email, password: 'Admin-Strong-Password-123' });
     for (const response of [verified, refreshed, me, updated, adminLogin]) {
       for (const field of ['passwordHash', 'tokenVersion', 'failedLogins', 'failedLoginAttempts', 'lockUntil']) {
@@ -1381,7 +1384,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
         deliveryPincode: '226301',
         [field]: 450,
         items: [{ quantity: 1 }],
-        measurements: { chest: 36 },
+        measurements: { chest: 36.75 },
         fabricProvidedBy: 'customer',
         deadline: new Date(Date.now() + 86400000).toISOString(),
         deliveryAddress: 'Test address'
@@ -1396,7 +1399,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       sakhiId: String(approvedProfile._id),
       deliveryPincode: '226301',
       items: [{ quantity: 1 }],
-      measurements: { chest: 36 },
+      measurements: { chest: 36.75 },
       fabricProvidedBy: 'customer',
       deadline: new Date(Date.now() + 86400000).toISOString(),
       deliveryAddress: 'Test address'
@@ -1874,7 +1877,7 @@ describe('SakhiSilai real MongoDB integration scenarios', () => {
       sakhiId: String(approvedProfile._id),
       deliveryPincode: '226301',
       items: [{ quantity: 1 }],
-      measurements: { chest: 36 },
+      measurements: { chest: 36.75 },
       fabricProvidedBy: 'customer',
       deadline: new Date(Date.now() + 86400000).toISOString(),
       deliveryAddress: 'Test address'

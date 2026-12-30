@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import mongoose from 'mongoose';
+import { z } from 'zod';
 import { asyncHandler, type AuthenticatedRequest, requireAuth, requireRole } from '../middleware/auth.js';
 import { Order } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
@@ -9,9 +10,39 @@ import { SakhiProfile } from '../models/SakhiProfile.js';
 
 export const paymentRouter = Router();
 
+const objectIdSchema = z.string().regex(/^[a-f0-9]{24}$/i);
+const createRazorpayOrderSchema = z.object({
+  orderId: objectIdSchema,
+  paymentMethod: z.enum(['upi', 'partial_advance'])
+}).strict();
+const verifyRazorpayPaymentSchema = z.object({
+  razorpayOrderId: z.string().trim().min(1).max(128),
+  razorpayPaymentId: z.string().trim().min(1).max(128),
+  razorpaySignature: z.string().trim().min(1).max(256)
+}).strict();
+
+function safeCustomerOrder(order: unknown) {
+  const value = typeof (order as { toObject?: () => Record<string, unknown> })?.toObject === 'function'
+    ? (order as { toObject: () => Record<string, unknown> }).toObject()
+    : JSON.parse(JSON.stringify(order));
+  delete value.commissionPercent;
+  delete value.commissionAmount;
+  delete value.sakhiAmount;
+  delete value.payout;
+  delete value.idempotencyKey;
+  delete value.idempotencyFingerprint;
+  return value;
+}
+
 function razorpayConfigured() {
-  return process.env.RAZORPAY_ENABLED === 'true' &&
-    Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_WEBHOOK_SECRET);
+  if (process.env.RAZORPAY_ENABLED !== 'true') return false;
+  if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET || !process.env.RAZORPAY_WEBHOOK_SECRET) {
+    return false;
+  }
+  if (process.env.RAZORPAY_KEY_ID.startsWith('rzp_live_') && process.env.RAZORPAY_LIVE_MODE !== 'true') {
+    return false;
+  }
+  return true;
 }
 
 function secureEquals(left: string, right: string) {
@@ -120,6 +151,9 @@ async function recordCapturedPayment(
 }
 
 paymentRouter.get('/order/:orderId', requireAuth, asyncHandler(async (req: Request, res: Response) => {
+  if (!mongoose.isValidObjectId(req.params.orderId)) {
+    return res.status(400).json({ success: false, message: 'Invalid id.', code: 'INVALID_ID' });
+  }
   const order = await orderVisibleTo(req, req.params.orderId);
   if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
   const payments = await Payment.find({ orderId: String(order._id) }).sort({ timestamp: 1 }).lean();
@@ -130,14 +164,14 @@ paymentRouter.post('/razorpay/orders', requireAuth, requireRole('customer'), asy
   if (!razorpayConfigured()) return res.status(503).json({ success: false, message: 'Online payments are not configured yet' });
 
   const auth = (req as AuthenticatedRequest).auth!;
-  const { orderId, paymentMethod } = req.body;
+  const { orderId, paymentMethod } = createRazorpayOrderSchema.parse(req.body);
   const key = req.get('Idempotency-Key') || '';
-  const order = typeof orderId === 'string' ? await Order.findById(orderId) : undefined;
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
+    return res.status(400).json({ success: false, message: 'Payment details or idempotency key are invalid' });
+  }
+  const order = await Order.findById(orderId);
   if (!order || String(order.customer) !== auth.userId) {
     return res.status(404).json({ success: false, message: 'Order not found' });
-  }
-  if (!['upi', 'partial_advance'].includes(paymentMethod) || !/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
-    return res.status(400).json({ success: false, message: 'Payment details or idempotency key are invalid' });
   }
   if (order.paymentStatus === 'fully_paid' || order.paymentStatus === 'cash_received') {
     return res.status(409).json({ success: false, message: 'This order has already been paid' });
@@ -234,17 +268,14 @@ paymentRouter.post('/razorpay/verify', requireAuth, requireRole('customer'), asy
   if (!razorpayConfigured()) return res.status(503).json({ success: false, message: 'Online payments are not configured yet' });
 
   const auth = (req as AuthenticatedRequest).auth!;
-  const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
-  if (typeof razorpayOrderId !== 'string' || typeof razorpayPaymentId !== 'string' || typeof razorpaySignature !== 'string') {
-    return res.status(400).json({ success: false, message: 'Payment verification fields are required' });
-  }
+  const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = verifyRazorpayPaymentSchema.parse(req.body);
 
   const intent = await PaymentIntent.findOne({ razorpayOrderId, ownerId: auth.userId });
   if (!intent) return res.status(404).json({ success: false, message: 'Payment order not found' });
   if (intent.status === 'paid') {
     const payment = await Payment.findOne({ transactionId: intent.razorpayPaymentId }).lean();
     const order = await Order.findById(intent.orderId).lean();
-    return res.json({ success: true, replayed: true, data: { payment, order } });
+    return res.json({ success: true, replayed: true, data: { payment, order: order ? safeCustomerOrder(order) : null } });
   }
   if (intent.status !== 'created') {
     return res.status(409).json({ success: false, message: 'Payment is not ready to be verified' });
@@ -302,7 +333,7 @@ paymentRouter.post('/razorpay/verify', requireAuth, requireRole('customer'), asy
       id: razorpayPaymentId,
       amount: providerPayment.amount
     });
-    res.json({ success: true, data: recorded });
+    res.json({ success: true, data: { payment: recorded.payment, order: safeCustomerOrder(recorded.order) } });
   } catch (error) {
     await releasePaymentClaim(intent._id, intent.orderId);
     throw error;

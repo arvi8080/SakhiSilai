@@ -5,7 +5,7 @@ export type OtpPurpose = 'login' | 'verify' | 'password_reset';
 
 export interface OtpService {
   issue(phone: string, purpose: OtpPurpose, ip: string, deliver?: boolean): Promise<{ requestId: string; expiresAt: Date; devCode?: string; otpCode: string }>;
-  verify(requestId: string, phone: string, code: string, expectedPurpose?: OtpPurpose): Promise<boolean>;
+  verify(requestId: string, phone: string, code: string, expectedPurpose?: OtpPurpose | OtpPurpose[]): Promise<boolean>;
   send(phone: string, code: string, purpose?: OtpPurpose): Promise<void>;
 }
 
@@ -89,14 +89,19 @@ export class ConsoleOtpService implements OtpService {
     }
   }
 
-  async verify(requestId: string, phone: string, code: string, expectedPurpose?: OtpPurpose) {
+  async verify(requestId: string, phone: string, code: string, expectedPurpose?: OtpPurpose | OtpPurpose[]) {
     const now = new Date();
+    const purposeFilter = Array.isArray(expectedPurpose)
+      ? { purpose: { $in: expectedPurpose } }
+      : expectedPurpose
+        ? { purpose: expectedPurpose }
+        : {};
     const query = {
       _id: requestId,
       phone: phoneKey(phone),
       expiresAt: { $gt: now },
       usedAt: null,
-      ...(expectedPurpose ? { purpose: expectedPurpose } : {})
+      ...purposeFilter
     };
     const request = await OtpRequest.findOne(query).select('+otpHash');
 

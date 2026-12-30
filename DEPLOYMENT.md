@@ -81,7 +81,7 @@ Set Vercel `VITE_API_URL` to `https://sakhisilai.onrender.com/api/v1`. The front
 | ALLOWED_ORIGINS | yes | Exact HTTP(S) frontend origins, comma-separated with no spaces or paths; production and current preview: `https://sakhisilai.vercel.app,https://sakhisilai-kp5h2qqke-arvindprajapatijan86-gmailcoms-projects.vercel.app` |
 | COMMISSION_PERCENT | yes | Staging value |
 | LOG_LEVEL | yes | Usually `info` |
-| OTP_PROVIDER | yes | `console` is sufficient for Firebase Phone Auth, but password recovery and `POST /api/v1/auth/request-otp` return 503 in production. Select `twilio` or `msg91` and configure its credentials to enable SMS password recovery. |
+| OTP_PROVIDER | yes | Required in production (`twilio` or `msg91`; `console` is rejected at startup in production) |
 | TWILIO_ACCOUNT_SID | conditional | Twilio SID |
 | TWILIO_AUTH_TOKEN | conditional; secret | Twilio token |
 | TWILIO_FROM_NUMBER | conditional | Twilio SMS origin |
@@ -90,13 +90,14 @@ Set Vercel `VITE_API_URL` to `https://sakhisilai.onrender.com/api/v1`. The front
 | MSG91_TEMPLATE_ID | conditional | MSG91 template |
 | MSG91_SENDER_ID | conditional | MSG91 sender |
 | NOTIFICATION_PROVIDER | yes | Provider or `console` |
-| RAZORPAY_ENABLED | yes | `false` unless live integration is configured |
+| RAZORPAY_ENABLED | yes | `false` unless test/live integration is configured |
+| RAZORPAY_LIVE_MODE | yes | `false` (forces Razorpay test keys; live `rzp_live_*` keys are rejected unless explicitly `true`) |
 | RAZORPAY_KEY_ID | conditional | Razorpay public key |
 | RAZORPAY_KEY_SECRET | conditional; secret | Razorpay secret |
 | RAZORPAY_WEBHOOK_SECRET | conditional; secret | Razorpay webhook secret |
 | SENTRY_DSN | optional; secret | Sentry DSN |
 | TRUST_PROXY | optional | Set from diagnostics below |
-| TRUST_PROXY_DIAGNOSTICS | yes | `true` only while diagnosing; `false` otherwise |
+| TRUST_PROXY_DIAGNOSTICS | yes | `true` only in non-production while diagnosing (`/api/v1/debug/*` and `/api-docs` are always disabled in production) |
 
 ## 6. Trust-proxy diagnostics
 
@@ -136,7 +137,7 @@ For staging only:
 
 ## 9. Backups and restore
 
-The free Atlas tier has no automatic backups suitable for a production recovery guarantee.
+The free Atlas tier has no automatic backups (Atlas free tier has no automatic backups suitable for a production recovery guarantee).
 
 Create a dump:
 

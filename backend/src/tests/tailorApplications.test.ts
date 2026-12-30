@@ -4,9 +4,9 @@ import { jest } from '@jest/globals';
 import { createApp } from '../app.js';
 import { issueAccessToken } from '../middleware/auth.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { RefreshToken } from '../models/RefreshToken.js';
 import { SakhiProfile } from '../models/SakhiProfile.js';
 import { User } from '../models/User.js';
-import { db } from '../data/db.js';
 
 const app = createApp({ NODE_ENV: 'test', ALLOWED_ORIGINS: 'http://localhost' });
 const userId = new mongoose.Types.ObjectId();
@@ -213,7 +213,7 @@ describe('tailor application API', () => {
     const updateUser = jest.spyOn(User, 'findByIdAndUpdate').mockReturnValue({
       lean: async () => ({ ...customer, role: 'sakhi' })
     } as never);
-    const addTailor = jest.spyOn(db, 'addTailor').mockImplementation(() => undefined);
+    const revokeTokens = jest.spyOn(RefreshToken, 'updateMany').mockResolvedValue({} as never);
     jest.spyOn(AuditLog, 'create').mockResolvedValue({} as never);
 
     const response = await request(app)
@@ -224,13 +224,7 @@ describe('tailor application API', () => {
     expect(response.status).toBe(200);
     expect(response.body.data).toMatchObject({ isVerified: true, applicationStatus: 'approved' });
     expect(profile.save).toHaveBeenCalled();
-    expect(updateUser).toHaveBeenCalledWith(userId, { $set: { role: 'sakhi' } }, { new: true });
-    expect(addTailor).toHaveBeenCalledWith(expect.objectContaining({
-      userId: String(userId),
-      name: customer.name,
-      startingPrice: 450,
-      applicationStatus: 'approved',
-      isVerified: true
-    }));
+    expect(updateUser).toHaveBeenCalledWith(userId, { $set: { role: 'sakhi' }, $inc: { tokenVersion: 1 } }, { returnDocument: 'after' });
+    expect(revokeTokens).toHaveBeenCalledWith({ user: userId, revokedAt: null }, { $set: { revokedAt: expect.any(Date) } });
   });
 });

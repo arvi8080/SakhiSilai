@@ -17,6 +17,7 @@
     "db:backup": "npm run backup",
     "db:restore": "node scripts/restore-database.cjs",
     "migrate:pricing": "node scripts/migrate-pricing-model.cjs",
+    "migrate:legacy": "node scripts/migrate-legacy-store.cjs",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand"
   },
   "dependencies": {

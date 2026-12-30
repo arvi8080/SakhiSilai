@@ -181,6 +181,7 @@ interface DataContextType {
   locations: StateLocation[];
   categories: ServiceCategory[];
   tailors: TailorProfile[];
+  tailorsLoading: boolean;
   designs: DesignCatalogItem[];
   orders: Order[];
   customRequests: CustomDesignRequest[];
@@ -255,6 +256,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [tailors, setTailors] = useState<TailorProfile[]>([]);
+  const [tailorsLoading, setTailorsLoading] = useState<boolean>(true);
 
   const [designs, setDesigns] = useState<DesignCatalogItem[]>([]);
 
@@ -317,12 +319,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // 1. Initial sync with the MongoDB-backed Express API
     const syncTailors = async (): Promise<boolean> => {
+      if (active) setTailorsLoading(true);
       let profiles: TailorProfile[] | null;
       if (isApiAuthenticated && currentUser.role === 'admin') {
         try {
           profiles = await fetchAdminTailorsApi();
         } catch (error) {
           console.error('Could not load tailor applications for admin:', error);
+          if (active) setTailorsLoading(false);
           return false;
         }
       } else {
@@ -335,12 +339,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           currentTailorProfile = await fetchMyTailorProfileApi();
         } catch (error) {
           console.error('Could not load the signed-in tailor profile:', error);
+          if (active) setTailorsLoading(false);
           return false;
         }
       }
 
       if (!profiles && currentTailorProfile) profiles = [currentTailorProfile];
-      if (!profiles) return false;
+      if (!profiles) {
+        setTailorsLoading(false);
+        return false;
+      }
       setTailors(previous => {
         const ownTailor = currentTailorProfile
           ?? profiles.find(tailor => tailor.userId === currentUser.id)
@@ -349,6 +357,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? [ownTailor, ...profiles.filter(tailor => tailor.id !== ownTailor.id)]
           : profiles;
       });
+      setTailorsLoading(false);
       return currentUser.role !== 'tailor' || Boolean(currentTailorProfile);
     };
     const tailorsReady = syncTailors();
@@ -680,7 +689,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateCategory = async (id: string, updates: Partial<ServiceCategory>): Promise<void> => {
     const current = categories.find(category => category.id === id);
     if (!current) throw new Error('Category is no longer available.');
-    const saved = await updateCategoryApi(id, { ...current, ...updates });
+    const saved = await updateCategoryApi(id, updates);
     setCategories(prev => prev.map(category => category.id === id ? saved : category));
   };
 
@@ -856,6 +865,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         locations,
         categories,
         tailors,
+        tailorsLoading,
         designs,
         orders,
         customRequests,

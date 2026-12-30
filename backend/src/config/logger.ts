@@ -5,7 +5,18 @@ import type { Request, RequestHandler, Response } from 'express';
 export const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
   redact: {
-    paths: ['req.headers.authorization', 'req.body.password', 'req.body.otp', 'req.body.phone', 'req.body.email'],
+    paths: [
+      'req.headers.authorization',
+      'req.cookies.refreshToken',
+      'req.body.password',
+      'req.body.currentPassword',
+      'req.body.newPassword',
+      'req.body.otp',
+      'req.body.code',
+      'req.body.refreshToken',
+      'req.body.phone',
+      'req.body.email'
+    ],
     censor: '[REDACTED]'
   }
 });

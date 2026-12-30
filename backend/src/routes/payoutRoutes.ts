@@ -10,7 +10,7 @@ import { writeAudit } from '../services/auditService.js';
 export const payoutRouter = Router();
 
 const generatePayout = asyncHandler(async (req, res) => {
-  const input = z.object({ sakhiId: z.string().regex(/^[a-f0-9]{24}$/i) }).parse(req.body);
+  const input = z.object({ sakhiId: z.string().regex(/^[a-f0-9]{24}$/i) }).strict().parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
   const session = await mongoose.startSession();
   try {
@@ -35,27 +35,22 @@ const generatePayout = asyncHandler(async (req, res) => {
     await session.endSession();
   }
 });
-payoutRouter.post('/generate', requireAuth, requireRole('admin'), generatePayout);
 payoutRouter.post('/', requireAuth, requireRole('admin'), generatePayout);
 
 payoutRouter.patch('/:id/paid', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
-  const input = z.object({ reference: z.string().trim().min(1).max(200) }).parse(req.body);
-  const current = await Payout.findById(req.params.id);
-  if (!current) {
-    res.status(404).json({ success: false, message: 'Payout not found.', code: 'NOT_FOUND' });
-    return;
-  }
-  if (current.status === 'paid') {
-    res.status(409).json({ success: false, message: 'Payout already paid', code: 'PAYOUT_ALREADY_PAID' });
-    return;
-  }
-  const payout = await Payout.findByIdAndUpdate(
-    req.params.id,
+  const input = z.object({ reference: z.string().trim().min(1).max(200) }).strict().parse(req.body);
+  const payout = await Payout.findOneAndUpdate(
+    { _id: req.params.id, status: 'pending' },
     { $set: { status: 'paid', paidAt: new Date(), reference: input.reference } },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!payout) {
-    res.status(404).json({ success: false, message: 'Payout not found.', code: 'NOT_FOUND' });
+    const existing = await Payout.findById(req.params.id).select('status').lean();
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'Payout not found.', code: 'NOT_FOUND' });
+      return;
+    }
+    res.status(409).json({ success: false, message: 'Payout already paid', code: 'PAYOUT_ALREADY_PAID' });
     return;
   }
   res.json({ success: true, data: payout });

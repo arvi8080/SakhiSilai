@@ -1185,13 +1185,8 @@ function createSwaggerSpec(includeDebugProxy: boolean) {
         errors: {}
       })
     },
-    '/api/v1/auth/logout-everywhere': {
-      post: endpoint('Revoke all sessions for the authenticated account', 'Authentication', {
-        roles: 'Customer, Sakhi, or Admin', successSchema: envelope(undefined, true)
-      })
-    },
     '/api/v1/auth/logout-all': {
-      post: endpoint('Revoke all sessions (legacy alias)', 'Authentication', {
+      post: endpoint('Revoke all sessions for the authenticated account', 'Authentication', {
         roles: 'Customer, Sakhi, or Admin', successSchema: envelope(undefined, true)
       })
     },
@@ -1205,21 +1200,10 @@ function createSwaggerSpec(includeDebugProxy: boolean) {
         successSchema: envelope(ref('UserProfile')), errors: { '403': 'Account is unavailable.' }
       })
     },
-    '/api/v1/auth/update-me': {
-      patch: endpoint('Update the authenticated account name or language (legacy alias)', 'Authentication', {
-        roles: 'Customer, Sakhi, Tailor, or Admin', body: 'UpdateMe', successSchema: envelope(ref('UserProfile')),
-        errors: { '403': 'Account is unavailable.' }
-      })
-    },
     '/api/v1/auth/profile/avatar': {
       patch: endpoint('Set or clear the authenticated account avatar', 'Authentication', {
         roles: 'Customer, Sakhi, Tailor, or Admin', body: 'AvatarUpdate', successSchema: envelope(ref('UserProfile')),
         errors: { '403': 'Account is unavailable.' }
-      })
-    },
-    '/api/v1/tailors': {
-      get: endpoint('List tailor profiles', 'Tailors', {
-        successSchema: listEnvelope(ref('TailorProfile'))
       })
     },
     '/api/v1/tailors/me': {
@@ -1255,10 +1239,6 @@ function createSwaggerSpec(includeDebugProxy: boolean) {
       })
     },
     '/api/v1/tailors/{id}': {
-      get: endpoint('Get a tailor profile', 'Tailors', {
-        params: params('id', 'MongoDB Sakhi profile ObjectId.'), successSchema: envelope(ref('TailorProfile')),
-        errors: { '404': 'Tailor profile was not found.' }
-      }),
       patch: endpoint('Update a Sakhi profile and public details', 'Tailors', {
         roles: 'Sakhi/Tailor (own profile) or Admin', params: params('id', 'MongoDB Sakhi profile ObjectId.'),
         body: 'TailorProfileUpdate', successSchema: envelope(ref('TailorProfile')),
@@ -1283,13 +1263,6 @@ function createSwaggerSpec(includeDebugProxy: boolean) {
         errors: { '404': 'Profile or gallery image was not found.', '409': 'Gallery changed; reload and retry.' }
       })
     },
-    '/api/v1/tailors/{id}/capacity': {
-      post: endpoint('Set the legacy tailor capacity limit', 'Tailors', {
-        roles: 'Sakhi/Tailor (own profile)', params: params('id', 'Tailor profile identifier.'),
-        body: 'CapacityUpdate', successSchema: envelope(ref('TailorProfile')),
-        errors: { '400': 'Capacity must be an integer from 1 to 50.', '404': 'Profile was not found.' }
-      })
-    },
     '/api/v1/tailors/{id}/designs/{designId}/service': {
       patch: endpoint('Link or unlink a catalog design to a service', 'Tailors', {
         roles: 'Sakhi/Tailor (own profile)',
@@ -1309,12 +1282,6 @@ function createSwaggerSpec(includeDebugProxy: boolean) {
           { name: 'designId', in: 'path', required: true, schema: { type: 'string', example: 'design-example-1' } }
         ],
         successSchema: envelope(undefined, true), errors: { '404': 'Design or profile was not found.' }
-      })
-    },
-    '/api/v1/tailors/availability': {
-      post: endpoint('Update legacy tailor availability', 'Tailors', {
-        roles: 'Sakhi/Tailor (own profile)', body: 'AvailabilityUpdate', successSchema: envelope(ref('TailorProfile')),
-        errors: { '404': 'Profile was not found or availability is invalid.' }
       })
     },
     '/api/v1/sakhis/applications': {
@@ -1603,12 +1570,7 @@ function createSwaggerSpec(includeDebugProxy: boolean) {
       })
     },
     '/api/v1/admin/tailors/{id}/verify': {
-      patch: endpoint('Approve or reject a Sakhi application', 'Admin', {
-        roles: 'Admin', params: params('id', 'MongoDB Sakhi profile ObjectId.'),
-        body: 'VerifyTailor', successSchema: envelope(ref('TailorProfile')),
-        errors: { '400': 'isVerified must be a boolean.', '404': 'Tailor profile or application was not found.' }
-      }),
-      post: endpoint('Approve or reject a Sakhi application (legacy alias)', 'Admin', {
+      post: endpoint('Approve or reject a Sakhi application', 'Admin', {
         roles: 'Admin', params: params('id', 'MongoDB Sakhi profile ObjectId.'),
         body: 'VerifyTailor', successSchema: envelope(ref('TailorProfile')),
         errors: { '400': 'isVerified must be a boolean.', '404': 'Tailor profile or application was not found.' }
@@ -1693,14 +1655,8 @@ function createSwaggerSpec(includeDebugProxy: boolean) {
         errors: { '400': 'Review ID is invalid.', '404': 'Review was not found.' }
       })
     },
-    '/api/v1/payouts/generate': {
-      post: endpoint('Generate a pending Sakhi payout for completed unpaid orders', 'Payouts', {
-        roles: 'Admin', body: 'PayoutCreate', success: 201, successSchema: envelope(ref('Payout')),
-        errors: { '404': 'Sakhi was not found.', '409': 'There are no completed unpaid orders.' }
-      })
-    },
     '/api/v1/payouts': {
-      post: endpoint('Generate a pending Sakhi payout (alias)', 'Payouts', {
+      post: endpoint('Generate a pending Sakhi payout for completed unpaid orders', 'Payouts', {
         roles: 'Admin', body: 'PayoutCreate', success: 201, successSchema: envelope(ref('Payout')),
         errors: { '404': 'Sakhi was not found.', '409': 'There are no completed unpaid orders.' }
       })

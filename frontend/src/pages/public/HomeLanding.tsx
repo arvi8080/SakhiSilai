@@ -32,16 +32,13 @@ interface HomeProps {
 }
 
 const getServiceImage = (categoryId: string, categoryName: string): string => {
-  if (categoryName.toLowerCase().includes('anarkali')) return anarkaliDressPhoto;
-
-  const categoryImages: Record<string, string> = {
-    blouse: blouseStitchingPhoto,
-    suit: suitAndSalwarPhoto,
-    dress: dressAndKurtiPhoto,
-    kids: kidsClothingPhoto,
-  };
-
-  return categoryImages[categoryId] || tailoringPhoto;
+  const normalized = categoryName.toLowerCase();
+  if (normalized.includes('anarkali')) return anarkaliDressPhoto;
+  if (normalized.includes('blouse') || categoryId === 'blouse') return blouseStitchingPhoto;
+  if (normalized.includes('suit') || normalized.includes('salwar') || categoryId === 'suit') return suitAndSalwarPhoto;
+  if (normalized.includes('dress') || normalized.includes('kurti') || categoryId === 'dress') return dressAndKurtiPhoto;
+  if (normalized.includes('kid') || categoryId === 'kids') return kidsClothingPhoto;
+  return tailoringPhoto;
 };
 
 const getServiceDescription = (category: ServiceCategory, language: 'en' | 'hi' | 'mr'): string => {
@@ -87,7 +84,7 @@ const getServiceDescription = (category: ServiceCategory, language: 'en' | 'hi' 
 };
 
 export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor, onSelectCategory }) => {
-  const { categories, tailors, selectedState, selectedDistrict, selectedVillage } = useData();
+  const { categories, tailors, tailorsLoading, selectedState, selectedDistrict, selectedVillage } = useData();
   const { lang, t } = useLanguage();
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const nearbyTailors = filterAndRankTailors(tailors, {
@@ -183,7 +180,7 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
               </dl>
               <div className="flex items-center justify-between border-t border-dashed border-[#24324A] pt-4">
                 <span className="font-bold">{t('orderSlipEarning')}</span>
-                <strong className="text-xl text-[#356B56]">95%</strong>
+                <strong className="text-xl text-[#356B56]">100%</strong>
               </div>
             </article>
           </div>
@@ -267,7 +264,13 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
           </button>
         </div>
 
-        {nearbyTailors.length > 0 ? (
+        {tailorsLoading ? (
+          <div className="rounded-[28px] border border-stone-200 bg-white p-8 text-center">
+            <p className="text-base font-bold text-stone-700">
+              {lang === 'hi' ? 'आस-पास के सत्यापित दर्जी खोजे जा रहे हैं…' : 'Loading nearby verified tailors…'}
+            </p>
+          </div>
+        ) : nearbyTailors.length > 0 ? (
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {nearbyTailors.map(({ tailor, distanceKmApprox }) => (
               <article key={tailor.id} className="overflow-hidden rounded-[28px] border border-stone-200 bg-white shadow-[0_14px_28px_rgba(42,27,61,0.04)] transition hover:-translate-y-1 hover:shadow-[0_18px_36px_rgba(42,27,61,0.08)]">
@@ -286,7 +289,7 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
                       </p>
                     </div>
                     <div className="rounded-full bg-white/15 px-2 py-1 text-sm font-bold backdrop-blur-sm">
-                      {distanceKmApprox} km
+                      {distanceKmApprox} {lang === 'hi' ? 'किमी' : 'km'}
                     </div>
                   </div>
                 </div>
@@ -297,7 +300,7 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
                       <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
                       {tailor.rating.toFixed(1)}
                     </span>
-                    <span>{tailor.experienceYears}+ yrs exp</span>
+                    <span>{tailor.experienceYears}+ {lang === 'hi' ? 'वर्ष अनुभव' : 'yrs exp'}</span>
                   </div>
 
                   <p className="text-sm leading-6 text-stone-600">{tailor.bio}</p>
@@ -341,7 +344,7 @@ export const HomeLanding: React.FC<HomeProps> = ({ setActiveTab, onSelectTailor,
           <div className="grid gap-6 lg:grid-cols-[1fr_auto] lg:items-center">
             <div>
               <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#D43A72]">
-                {lang === 'hi' ? 'कार्यक्षमता' : 'How it works'}
+                {lang === 'hi' ? 'कैसे काम करता है' : 'How it works'}
               </p>
               <h2 className="mt-2 text-3xl font-black text-[#2A1B3D]">
                 {lang === 'hi' ? 'तीन आसान कदम में ऑर्डर पूरा करें' : 'Three simple steps to get started'}

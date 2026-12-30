@@ -1,15 +1,21 @@
 import { Router, Request, Response } from 'express';
-import { db } from '../data/db.js';
+import { z } from 'zod';
+import { Location } from '../models/Location.js';
 import { requireAuth, requireRole, asyncHandler } from '../middleware/auth.js';
 
 export const locationRouter = Router();
 
-// GET /api/locations
+const addVillageSchema = z.object({
+  stateId: z.string().trim().min(1).max(100),
+  districtId: z.string().trim().min(1).max(100),
+  villageName: z.string().trim().min(2).max(100)
+}).strict();
+
+// GET /api/v1/locations
 locationRouter.get(
   '/',
   asyncHandler(async (_req: Request, res: Response) => {
-    const locations = db.locations;
-
+    const locations = await Location.find({}).sort({ name: 1 }).lean();
     res.json({
       success: true,
       count: locations.length,
@@ -18,43 +24,41 @@ locationRouter.get(
   })
 );
 
-// POST /api/locations/villages
+// POST /api/v1/locations/villages
 locationRouter.post(
   '/villages',
   requireAuth,
   requireRole('admin'),
   asyncHandler(async (req: Request, res: Response) => {
-    const { stateId, districtId, villageName } = req.body;
-
-    if (
-      typeof stateId !== 'string' ||
-      stateId.length > 100 ||
-      typeof districtId !== 'string' ||
-      districtId.length > 100 ||
-      typeof villageName !== 'string' ||
-      villageName.trim().length < 2 ||
-      villageName.length > 100
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: 'stateId, districtId and villageName are required'
-      });
-    }
-
-    const success = db.addVillage(stateId, districtId, villageName.trim());
-
-    if (!success) {
+    const input = addVillageSchema.parse(req.body);
+    const location = await Location.findOne({
+      $or: [{ id: input.stateId }, { name: input.stateId }]
+    });
+    if (!location) {
       return res.status(404).json({
         success: false,
         message: 'State or district not found'
       });
     }
 
-    const locations = db.locations;
+    const district = (location.districts as Array<{ id: string; name: string; villages: string[] }>)
+      .find(item => item.id === input.districtId || item.name === input.districtId);
+    if (!district) {
+      return res.status(404).json({
+        success: false,
+        message: 'State or district not found'
+      });
+    }
 
+    if (!district.villages.includes(input.villageName)) {
+      district.villages.push(input.villageName);
+      await location.save();
+    }
+
+    const locations = await Location.find({}).sort({ name: 1 }).lean();
     return res.status(201).json({
       success: true,
-      message: `Village ${villageName.trim()} added successfully to database`,
+      message: `Village ${input.villageName} added successfully to database`,
       data: locations
     });
   })

@@ -230,15 +230,15 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ setActiveTab, initialMode 
   };
 
   return (
-    <div className="max-w-xl mx-auto px-4 space-y-6 animate-fade-in pb-16 pt-4">
+    <div className="max-w-xl mx-auto px-4 space-y-6 animate-fade-in pb-16 pt-6 sm:pt-8 scroll-mt-28">
       {/* AUTH REDIRECT NOTICE BANNER */}
       {redirectNotice && (
-        <div className="bg-[#E91E63] text-white p-4 rounded-3xl shadow-xl border border-pink-700 space-y-1 animate-pulse">
-          <div className="flex items-center gap-2 font-black text-xs sm:text-sm">
-            <Lock className="w-5 h-5 text-amber-300 shrink-0" />
+        <div role="status" className="bg-[#FFF1F6] text-[#2A1B3D] p-4 rounded-3xl border border-pink-200 space-y-1">
+          <div className="flex items-center gap-2 font-black text-xs sm:text-sm text-[#D43A72]">
+            <Lock className="w-5 h-5 shrink-0" />
             <span>{redirectNotice}</span>
           </div>
-          <p className="text-[11px] text-pink-100 font-medium leading-relaxed pl-7">
+          <p className="text-xs text-stone-600 font-medium leading-relaxed pl-7">
             {lang === 'hi'
               ? 'सफलतापूर्वक लॉगिन करने के बाद आप स्वचालित रूप से अपने गंतव्य पर पहुँच जाएंगे।'
               : 'After successful login, you will be automatically returned to your destination.'}

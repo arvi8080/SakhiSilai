@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   API_BASE_URL,
+  categoryApiPayload,
   clearAccessToken,
   createApiOrder,
   rejectApiOrder,
@@ -541,6 +542,16 @@ describe('email and password auth API paths', () => {
         })).resolves.toMatchObject({ id: orderInput.serviceId, isActive: true });
         expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/services/all`);
         expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE_URL}/services`);
+      });
+
+      it('preserves separate priceMin/priceMax on category update and never derives priceMax from startingPrice', () => {
+        const renameOnly = categoryApiPayload({ nameEn: 'Designer Blouse', nameHi: 'डिजाइनर ब्लाउज', startingPrice: 250 }, true);
+        expect(renameOnly).not.toHaveProperty('priceMin');
+        expect(renameOnly).not.toHaveProperty('priceMax');
+
+        const explicitBand = categoryApiPayload({ nameEn: 'Blouse', priceMin: 250, priceMax: 900, startingPrice: 250 }, true);
+        expect(explicitBand.priceMin).toBe(250);
+        expect(explicitBand.priceMax).toBe(900);
       });
 
       it('surfaces a missing current service rate instead of returning a zero quote', async () => {

@@ -37,6 +37,8 @@ jobs:
         working-directory: backend
       - run: npm test
         working-directory: backend
+      - run: npm run build
+        working-directory: backend
       - run: npm audit --omit=dev --audit-level=high
         working-directory: backend
 

@@ -380,7 +380,7 @@ authRouter.post('/verify-otp', asyncHandler(async (req, res) => {
     res.status(429).json({ success: false, message: 'Too many attempts.', code: 'RATE_LIMITED' });
     return;
   }
-  if (!await otpService.verify(input.requestId, input.phone, input.code)) {
+  if (!await otpService.verify(input.requestId, input.phone, input.code, ['login', 'verify'])) {
     res.status(400).json({ success: false, message: 'The code is invalid or expired.', code: 'INVALID_OTP' });
     return;
   }
@@ -392,13 +392,30 @@ authRouter.post('/verify-otp', asyncHandler(async (req, res) => {
     return;
   }
   if (!user) {
-    user = await User.create({
-      name: input.name!,
-      phone: input.phone,
-      role: input.role,
-      isActive: true,
-      isBlocked: false
-    });
+    try {
+      user = await User.create({
+        name: input.name!,
+        phone: input.phone,
+        role: input.role,
+        isActive: true,
+        isBlocked: false
+      });
+    } catch (error) {
+      if ((error as { code?: number })?.code !== 11000) throw error;
+      user = await User.findOne({ phone: input.phone });
+      if (!user) {
+        res.status(409).json({ success: false, message: 'This phone number is already linked to an account.', code: 'PHONE_ALREADY_REGISTERED' });
+        return;
+      }
+      if (user.isBlocked || !user.isActive) {
+        res.status(403).json({ success: false, message: 'This account is unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
+        return;
+      }
+      if (user.role !== input.role) {
+        res.status(403).json({ success: false, message: 'The code could not be verified.', code: 'ROLE_MISMATCH' });
+        return;
+      }
+    }
   } else if (user.isBlocked || !user.isActive) {
     res.status(403).json({ success: false, message: 'This account is unavailable.', code: 'ACCOUNT_UNAVAILABLE' });
     return;
@@ -670,13 +687,20 @@ authRouter.post('/admin/login', asyncHandler(async (req, res) => {
 }));
 
 authRouter.post('/refresh', asyncHandler(async (req, res) => {
-  const presented = req.cookies?.refreshToken as string | undefined;
-  if (!presented) {
+  const presented = req.cookies?.refreshToken;
+  if (typeof presented !== 'string' || !presented) {
     res.status(401).json({ success: false, message: 'Refresh session required.', code: 'REFRESH_REQUIRED' });
     return;
   }
   const presentedHash = hashToken(presented);
-  const record = await RefreshToken.findOne({ tokenHash: presentedHash, revokedAt: null, expiresAt: { $gt: new Date() } }).select('+tokenHash');
+  const nextRefreshToken = randomBytes(48).toString('base64url');
+  const nextRefreshHash = hashToken(nextRefreshToken);
+  const now = new Date();
+  const record = await RefreshToken.findOneAndUpdate(
+    { tokenHash: presentedHash, revokedAt: null, expiresAt: { $gt: now } },
+    { $set: { revokedAt: now, replacedByHash: nextRefreshHash } },
+    { returnDocument: 'before' }
+  ).select('+tokenHash');
   if (!record) {
     const reused = await RefreshToken.findOne({ tokenHash: presentedHash }).select('+tokenHash +replacedByHash');
     if (reused?.revokedAt && reused.replacedByHash && reused.revokedAt.getTime() >= Date.now() - 10_000) {
@@ -694,40 +718,39 @@ authRouter.post('/refresh', asyncHandler(async (req, res) => {
     return;
   }
 
-  record.revokedAt = new Date();
-  await record.save();
-  const user = await User.findById(record.user);
+  const user = await User.findById(record.user).select('role isActive isBlocked tokenVersion').lean();
   if (!user || !user.isActive || user.isBlocked) {
     res.status(401).json({ success: false, message: 'Refresh session invalid.', code: 'REFRESH_INVALID' });
     return;
   }
 
-  const replacement = await issueSession(res, String(user._id), user.role as 'customer' | 'sakhi' | 'admin', record.familyId);
-  await RefreshToken.updateOne({ tokenHash: hashToken(presented) }, { $set: { replacedByHash: hashToken(replacement.refreshToken) } });
-  res.json({ success: true, accessToken: replacement.accessToken });
+  const accessToken = issueAccessToken(
+    String(user._id),
+    user.role as 'customer' | 'sakhi' | 'admin',
+    Number((user as { tokenVersion?: number }).tokenVersion ?? 0)
+  );
+  await RefreshToken.create({
+    user: user._id,
+    tokenHash: nextRefreshHash,
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000),
+    familyId: record.familyId
+  });
+  res.cookie('refreshToken', nextRefreshToken, refreshCookieOptions());
+  res.json({ success: true, accessToken });
 }));
 
 authRouter.post('/logout', asyncHandler(async (req, res) => {
-  const presented = req.cookies?.refreshToken as string | undefined;
-  if (presented) await RefreshToken.updateMany({ tokenHash: hashToken(presented), revokedAt: null }, { $set: { revokedAt: new Date() } });
+  const presented = req.cookies?.refreshToken;
+  if (typeof presented === 'string' && presented) await RefreshToken.updateMany({ tokenHash: hashToken(presented), revokedAt: null }, { $set: { revokedAt: new Date() } });
   res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
   res.json({ success: true, message: 'Logged out.' });
-}));
-
-authRouter.post('/logout-everywhere', requireAuth, asyncHandler(async (req: Request, res: Response) => {
-  const auth = (req as AuthenticatedRequest).auth!;
-  await RefreshToken.updateMany({ user: auth.userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
-  await User.updateOne({ _id: auth.userId }, { $inc: { tokenVersion: 1 } });
-  await writeAudit({ actor: auth.userId, action: 'auth.logout-everywhere', entity: 'User', entityId: auth.userId, ip: req.ip });
-  res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
-  res.json({ success: true, message: 'All sessions revoked.' });
 }));
 
 authRouter.post('/logout-all', requireAuth, asyncHandler(async (req: Request, res: Response) => {
   const auth = (req as AuthenticatedRequest).auth!;
   await RefreshToken.updateMany({ user: auth.userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
   await User.updateOne({ _id: auth.userId }, { $inc: { tokenVersion: 1 } });
-  await writeAudit({ actor: auth.userId, action: 'auth.logout-everywhere', entity: 'User', entityId: auth.userId, ip: req.ip });
+  await writeAudit({ actor: auth.userId, action: 'auth.logout-all', entity: 'User', entityId: auth.userId, ip: req.ip });
   res.clearCookie('refreshToken', { ...refreshCookieOptions(), maxAge: undefined });
   res.json({ success: true, message: 'All sessions revoked.' });
 }));
@@ -772,5 +795,4 @@ const updateMeHandler = asyncHandler(async (req: Request, res: Response) => {
   res.json({ success: true, data: safeUser(user) });
 });
 
-authRouter.patch('/update-me', requireAuth, updateMeHandler);
 authRouter.patch('/me', requireAuth, updateMeHandler);

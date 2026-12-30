@@ -21,7 +21,7 @@ export interface User {
 
 export interface TailorProfile {
   id: string;
-  userId: string;
+  userId?: string;
   name: string;
   phone: string;
   avatar: string;
@@ -56,6 +56,8 @@ export interface ServiceCategory {
   descriptionEn: string;
   descriptionHi: string;
   startingPrice: number;
+  priceMin?: number;
+  priceMax?: number;
   estDays: number;
   popular?: boolean;
 }

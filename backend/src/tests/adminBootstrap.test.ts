@@ -133,7 +133,11 @@ describe('initial admin environment validation', () => {
     FIREBASE_PRIVATE_KEY: 'test-private-key',
     ADMIN_NAME: credentials.name,
     ADMIN_EMAIL: credentials.email,
-    ADMIN_PASSWORD: credentials.password
+    ADMIN_PASSWORD: credentials.password,
+    OTP_PROVIDER: 'twilio',
+    TWILIO_ACCOUNT_SID: 'AC-test-sid',
+    TWILIO_AUTH_TOKEN: 'test-auth-token',
+    TWILIO_FROM_NUMBER: '+15005550006'
   };
 
   it('normalizes and validates all configured admin credentials', () => {

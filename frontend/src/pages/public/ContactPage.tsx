@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
-import { Phone, Mail, MapPin, Send, CheckCircle, HelpCircle } from 'lucide-react';
+import { Phone, Mail, MapPin, HelpCircle } from 'lucide-react';
 
 interface ContactPageProps {
   setActiveTab?: (tab: string) => void;
@@ -12,14 +12,24 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
   const [phone, setPhone] = useState('');
   const [topic, setTopic] = useState('general');
   const [message, setMessage] = useState('');
-  const [sentSuccess, setSentSuccess] = useState(false);
+  const [draftPrepared, setDraftPrepared] = useState(false);
+
+  const topicLabels: Record<string, string> = {
+    general: lang === 'hi' ? 'सामान्य सवाल' : 'General Inquiry',
+    order: lang === 'hi' ? 'सिलाई ऑर्डर संबंधी' : 'Order Issue',
+    tailor_reg: lang === 'hi' ? 'दर्जी पंजीकरण सहायता' : 'Tailor Registration',
+    feedback: lang === 'hi' ? 'सुझाव / प्रतिक्रिया' : 'Feedback',
+  };
+
+  const mailtoHref = `mailto:help@sakhisilai.org?subject=${encodeURIComponent(
+    `SakhiSilai - ${topicLabels[topic] || 'Inquiry'}`
+  )}&body=${encodeURIComponent(
+    `Name: ${name}\nPhone: ${phone}\nTopic: ${topicLabels[topic] || topic}\n\n${message}`
+  )}`;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setSentSuccess(true);
-    setName('');
-    setPhone('');
-    setMessage('');
+    setDraftPrepared(true);
   };
 
   return (
@@ -135,21 +145,29 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
         <div className="space-y-6 rounded-[28px] border border-stone-200 bg-white p-6 sm:p-8">
           <div className="space-y-1">
             <h3 className="text-xl font-extrabold text-[#2A1B3D]">
-              {lang === 'hi' ? 'संदेश या सवाल भेजें' : 'Send Us a Message'}
+              {lang === 'hi' ? 'ईमेल संदेश तैयार करें' : 'Prepare an Email Inquiry'}
             </h3>
             <p className="text-sm leading-6 text-stone-500">
-              {lang === 'hi' ? 'नीचे फ़ॉर्म भरें, हमारी सखी टीम आपसे संपर्क करेगी' : 'Fill out the form below and our support team will reach out'}
+              {lang === 'hi'
+                ? 'सीधी ऑनलाइन चैट अभी उपलब्ध नहीं है। नीचे विवरण भरकर आप अपनी ईमेल ऐप से हमें संदेश भेज सकते हैं या सीधे 1800-SAKHI-SILAI पर कॉल कर सकते हैं।'
+                : 'Direct form submission is not connected yet. Fill in your details below to open a pre-filled email draft, or call 1800-SAKHI-SILAI directly.'}
             </p>
           </div>
 
-          {sentSuccess && (
-            <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-bold text-emerald-900">
-              <CheckCircle className="w-5 h-5 text-emerald-600" />
-              <span>
+          {draftPrepared && (
+            <div role="status" className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-bold text-amber-900">
+              <p>
                 {lang === 'hi'
-                  ? 'धन्यवाद! आपका संदेश सखी टीम को प्राप्त हो गया है। हम जल्द ही आपसे संपर्क करेंगे।'
-                  : 'Thank you! Your message has been received by our Sakhi support team.'}
-              </span>
+                  ? 'यह संदेश अभी सर्वर पर नहीं भेजा गया है। कृपया नीचे दिए बटन से ईमेल ऐप में भेजें या हमारी हेल्पलाइन 1800-SAKHI-SILAI पर कॉल करें।'
+                  : 'This message has not been sent automatically yet. Please send it via your email app below or call 1800-SAKHI-SILAI.'}
+              </p>
+              <a
+                href={mailtoHref}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#1B4D3E] px-4 py-2.5 text-xs font-extrabold text-white"
+              >
+                <Mail className="w-4 h-4" />
+                <span>{lang === 'hi' ? 'ईमेल ऐप में खोलें (help@sakhisilai.org)' : 'Open in Email App (help@sakhisilai.org)'}</span>
+              </a>
             </div>
           )}
 
@@ -178,7 +196,7 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
                 id="publicContactPhone"
                 name="publicContactPhone"
                 type="tel"
-                placeholder="10-digit mobile number"
+                placeholder={lang === 'hi' ? '10 अंकों का मोबाइल नंबर' : '10-digit mobile number'}
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-sm text-[#2A1B3D] focus:border-[#D43A72] focus:outline-none focus:ring-2 focus:ring-[#D43A72]/20"
@@ -224,8 +242,8 @@ export const ContactPage: React.FC<ContactPageProps> = () => {
               type="submit"
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#E91E63] py-3.5 text-sm font-extrabold text-white shadow-[0_14px_28px_rgba(233,30,99,0.2)] transition hover:bg-[#D81B60] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43A72]"
             >
-              <Send className="w-4 h-4" />
-              <span>{lang === 'hi' ? 'संदेश भेजें (Send Message)' : 'Send Message'}</span>
+              <Mail className="w-4 h-4" />
+              <span>{lang === 'hi' ? 'ईमेल ड्राफ्ट तैयार करें' : 'Prepare Email Draft'}</span>
             </button>
           </form>
         </div>

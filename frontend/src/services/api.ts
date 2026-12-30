@@ -135,13 +135,17 @@ export async function fetchNearbyTailors(state: string = 'Uttar Pradesh', distri
         throw new Error('Nearby tailor response contains an invalid profile');
       }
       const record = match as Record<string, unknown>;
-      const profile = 'tailor' in record ? record.tailor : record;
+      const profile = ('tailor' in record ? record.tailor : record) as Record<string, unknown> | null;
       if (typeof profile !== 'object' || profile === null ||
-        typeof (profile as Record<string, unknown>).id !== 'string' ||
-        typeof (profile as Record<string, unknown>).userId !== 'string') {
+        typeof profile.id !== 'string') {
         throw new Error('Nearby tailor response contains an invalid profile');
       }
-      return profile as TailorProfile;
+      return {
+        ...profile,
+        userId: typeof profile.userId === 'string' ? profile.userId : '',
+        phone: typeof profile.phone === 'string' ? profile.phone : '',
+        addressApprox: typeof profile.addressApprox === 'string' ? profile.addressApprox : String(profile.village ?? '')
+      } as TailorProfile;
     });
   } catch (err) {
     console.warn('Backend API connection fallback to local state:', err);
@@ -984,22 +988,17 @@ export async function fetchCurrentUserApi(): Promise<{ success: true; token: str
 
 export async function loginUserApi(emailOrPhone: string, password?: string) {
   try {
-    if (password) {
-      const res = await fetch(`${API_BASE_URL}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ emailOrPhone, password }),
-        credentials: 'include'
-      });
-      const result = await res.json();
-      return res.ok ? { ...result, token: result.accessToken } : result;
+    if (!password) {
+      return { success: false, message: 'Password is required.' };
     }
     const res = await fetch(`${API_BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ emailOrPhone })
+      body: JSON.stringify({ emailOrPhone, password }),
+      credentials: 'include'
     });
-    return await res.json();
+    const result = await res.json();
+    return res.ok ? { ...result, token: result.accessToken } : result;
   } catch (err) {
     return null;
   }
@@ -1135,20 +1134,6 @@ export async function fetchPaymentsByOrderApi(orderId: string) {
   }
 }
 
-export async function generateUpiQrApi(orderId: string, amount: number, note?: string) {
-  try {
-    const res = await fetch(`${API_BASE_URL}/payments/qr-generate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId, amount, note })
-    });
-    const data = await res.json();
-    return data.data;
-  } catch (err) {
-    return null;
-  }
-}
-
 // Locations API
 export async function fetchLocationsApi() {
   try {
@@ -1174,6 +1159,75 @@ export async function addVillageApi(stateId: string, districtId: string, village
   return result.data;
 }
 
+// Typed manifest of every API route this frontend module calls (used by contractGuard.test.ts)
+export const FRONTEND_API_MANIFEST = [
+  'GET /health',
+  'GET /api/v1/tailors/nearby',
+  'GET /api/v1/tailors/me',
+  'GET /api/v1/tailors/designs',
+  'PATCH /api/v1/tailors/:id',
+  'POST /api/v1/tailors/:id/gallery',
+  'DELETE /api/v1/tailors/:id/gallery/:imageIndex',
+  'POST /api/v1/tailors/:id/designs',
+  'PATCH /api/v1/tailors/:id/designs/:designId/service',
+  'DELETE /api/v1/tailors/:id/designs/:designId',
+  'POST /api/v1/sakhis/applications',
+  'GET /api/v1/sakhis/me',
+  'PATCH /api/v1/sakhis/me',
+  'GET /api/v1/sakhis/:id/services',
+  'GET /api/v1/sakhis/me/prices',
+  'PUT /api/v1/sakhis/me/prices',
+  'GET /api/v1/services/:id/sakhis',
+  'GET /api/v1/services/all',
+  'POST /api/v1/services',
+  'PATCH /api/v1/services/:id',
+  'GET /api/v1/categories',
+  'POST /api/v1/categories',
+  'PATCH /api/v1/categories/:id',
+  'DELETE /api/v1/categories/:id',
+  'POST /api/v1/orders/quote',
+  'POST /api/v1/orders',
+  'GET /api/v1/orders',
+  'PATCH /api/v1/orders/:id/status',
+  'PATCH /api/v1/orders/:id/reject',
+  'PATCH /api/v1/orders/:id/cash-payment',
+  'PATCH /api/v1/orders/:id/payment-method',
+  'GET /api/v1/custom-requests',
+  'POST /api/v1/custom-requests',
+  'POST /api/v1/custom-requests/:id/quotes',
+  'POST /api/v1/custom-requests/:id/accept-quote',
+  'GET /api/v1/admin/tailors',
+  'POST /api/v1/admin/tailors/:id/verify',
+  'GET /api/v1/admin/stats',
+  'GET /api/v1/admin/users',
+  'POST /api/v1/admin/users/:id/block',
+  'GET /api/v1/admin/complaints',
+  'POST /api/v1/admin/complaints/:id/resolve',
+  'GET /api/v1/reviews/sakhi/:sakhiId',
+  'GET /api/v1/reviews/admin',
+  'POST /api/v1/reviews',
+  'DELETE /api/v1/reviews/:reviewId',
+  'POST /api/v1/auth/request-otp',
+  'POST /api/v1/auth/verify-otp',
+  'POST /api/v1/auth/firebase/session',
+  'POST /api/v1/auth/refresh',
+  'POST /api/v1/auth/password/change',
+  'POST /api/v1/auth/logout',
+  'GET /api/v1/auth/me',
+  'PATCH /api/v1/auth/profile/avatar',
+  'POST /api/v1/auth/login',
+  'POST /api/v1/auth/register',
+  'POST /api/v1/auth/password-reset/request',
+  'POST /api/v1/auth/password-reset/confirm',
+  'POST /api/v1/payments/razorpay/orders',
+  'POST /api/v1/payments/razorpay/verify',
+  'GET /api/v1/payments/order/:orderId',
+  'GET /api/v1/locations',
+  'POST /api/v1/locations/villages',
+  'GET /api/v1/notifications',
+  'POST /api/v1/notifications/broadcast'
+] as const;
+
 // Categories API
 export async function fetchCategoriesApi() {
   try {
@@ -1184,6 +1238,8 @@ export async function fetchCategoriesApi() {
     return (result.data as Array<Record<string, unknown>>).map((item): ServiceCategory => {
       const name = item.name as Record<string, unknown> | undefined;
       const description = item.description as Record<string, unknown> | undefined;
+      const priceMin = item.priceMin !== undefined && item.priceMin !== null ? Number(item.priceMin) : undefined;
+      const priceMax = item.priceMax !== undefined && item.priceMax !== null ? Number(item.priceMax) : undefined;
       return {
         id: String(item._id ?? item.id ?? ''),
         nameEn: String(name?.en ?? ''),
@@ -1192,6 +1248,8 @@ export async function fetchCategoriesApi() {
         descriptionEn: String(description?.en ?? ''),
         descriptionHi: String(description?.hi ?? ''),
         startingPrice: Number(item.basePrice ?? item.priceMin ?? 0),
+        ...(priceMin !== undefined && Number.isFinite(priceMin) ? { priceMin } : {}),
+        ...(priceMax !== undefined && Number.isFinite(priceMax) ? { priceMax } : {}),
         estDays: Number(item.estimatedDays ?? 0),
         popular: false
       };
@@ -1201,22 +1259,41 @@ export async function fetchCategoriesApi() {
   }
 }
 
-function categoryApiPayload(category: Pick<ServiceCategory, 'nameEn' | 'nameHi' | 'descriptionEn' | 'descriptionHi' | 'startingPrice' | 'estDays'>) {
-  return {
-    name: { en: category.nameEn, hi: category.nameHi, mr: category.nameHi },
-    category: category.nameEn,
-    description: { en: category.descriptionEn, hi: category.descriptionHi, mr: category.descriptionHi },
-    priceMin: category.startingPrice,
-    priceMax: category.startingPrice,
-    estimatedDays: category.estDays,
-    isActive: true
-  };
+export function categoryApiPayload(
+  category: Partial<Pick<ServiceCategory, 'nameEn' | 'nameHi' | 'descriptionEn' | 'descriptionHi' | 'startingPrice' | 'priceMin' | 'priceMax' | 'estDays'>>,
+  isUpdate = false
+) {
+  const payload: Record<string, unknown> = {};
+  if (category.nameEn !== undefined || category.nameHi !== undefined) {
+    payload.name = { en: category.nameEn, hi: category.nameHi, mr: category.nameHi };
+    if (category.nameEn !== undefined) payload.category = category.nameEn;
+  }
+  if (category.descriptionEn !== undefined || category.descriptionHi !== undefined) {
+    payload.description = { en: category.descriptionEn, hi: category.descriptionHi, mr: category.descriptionHi };
+  }
+  if (category.estDays !== undefined) {
+    payload.estimatedDays = category.estDays;
+  }
+  if (!isUpdate) {
+    const min = category.priceMin ?? category.startingPrice;
+    const max = category.priceMax ?? min;
+    payload.priceMin = min;
+    payload.priceMax = max;
+    payload.isActive = true;
+  } else {
+    // Never derive priceMax from startingPrice on update; send priceMin/priceMax only as explicit separate fields
+    if (category.priceMin !== undefined) payload.priceMin = category.priceMin;
+    if (category.priceMax !== undefined) payload.priceMax = category.priceMax;
+  }
+  return payload;
 }
 
 function mapCategoryApiResponse(item: Record<string, unknown>): ServiceCategory {
   const name = item.name as Record<string, unknown> | undefined;
   const description = item.description as Record<string, unknown> | undefined;
-  const category = {
+  const priceMin = item.priceMin !== undefined && item.priceMin !== null ? Number(item.priceMin) : undefined;
+  const priceMax = item.priceMax !== undefined && item.priceMax !== null ? Number(item.priceMax) : undefined;
+  const category: ServiceCategory = {
     id: String(item._id ?? item.id ?? ''),
     nameEn: String(name?.en ?? ''),
     nameHi: String(name?.hi ?? ''),
@@ -1224,6 +1301,8 @@ function mapCategoryApiResponse(item: Record<string, unknown>): ServiceCategory 
     descriptionEn: String(description?.en ?? ''),
     descriptionHi: String(description?.hi ?? ''),
     startingPrice: Number(item.basePrice ?? item.priceMin ?? 0),
+    ...(priceMin !== undefined && Number.isFinite(priceMin) ? { priceMin } : {}),
+    ...(priceMax !== undefined && Number.isFinite(priceMax) ? { priceMax } : {}),
     estDays: Number(item.estimatedDays ?? 0),
     popular: false
   };
@@ -1235,7 +1314,7 @@ export async function createCategoryApi(category: Omit<ServiceCategory, 'id'>): 
   const res = await authenticatedFetch(`${API_BASE_URL}/categories`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(categoryApiPayload(category))
+    body: JSON.stringify(categoryApiPayload(category, false))
   });
   const result = await res.json();
   if (!res.ok || !result.success || !result.data) {
@@ -1244,11 +1323,19 @@ export async function createCategoryApi(category: Omit<ServiceCategory, 'id'>): 
   return mapCategoryApiResponse(result.data);
 }
 
-export async function updateCategoryApi(categoryId: string, category: ServiceCategory): Promise<ServiceCategory> {
+export async function updateCategoryApi(
+  categoryId: string,
+  category: Partial<ServiceCategory> & { confirmOutOfBand?: boolean }
+): Promise<ServiceCategory> {
+  const { confirmOutOfBand, ...fields } = category;
+  const payload = {
+    ...categoryApiPayload(fields, true),
+    ...(confirmOutOfBand ? { confirmOutOfBand: true } : {})
+  };
   const res = await authenticatedFetch(`${API_BASE_URL}/categories/${encodeURIComponent(categoryId)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(categoryApiPayload(category))
+    body: JSON.stringify(payload)
   });
   const result = await res.json();
   if (!res.ok || !result.success || !result.data) {

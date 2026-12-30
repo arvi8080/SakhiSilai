@@ -71,7 +71,7 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Idempotency-Key']
   }));
 
-  if ((environment as any).TRUST_PROXY_DIAGNOSTICS === 'true') {
+  if (environment.NODE_ENV !== 'production' && (environment as any).TRUST_PROXY_DIAGNOSTICS === 'true') {
     app.get('/api/v1/debug/proxy', (req, res) => {
       res.json({
         success: true,
@@ -82,8 +82,8 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
   }
 
   app.use((req, res, next) => {
-    const match = req.path.match(/\/(?:orders|sakhis|payouts|payments|users|complaints|tailors)\/([^/?]+)(?:\/|$)/i);
-    const staticSegments = new Set(['earnings', 'me', 'generate', 'offered', 'all', 'nearby', 'designs', 'availability', 'applications', 'quote', 'razorpay', 'order']);
+    const match = req.path.match(/\/(?:orders|sakhis|payouts|payments|users|tailors)\/([^/?]+)(?:\/|$)/i);
+    const staticSegments = new Set(['me', 'generate', 'offered', 'all', 'nearby', 'designs', 'availability', 'applications', 'quote', 'razorpay', 'order', 'earnings']);
     if (match && !staticSegments.has(match[1].toLowerCase()) && !mongoose.isValidObjectId(match[1])) {
       res.status(400).json({ success: false, message: 'Invalid id.', code: 'INVALID_ID' });
       return;
@@ -133,7 +133,16 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
     delayMs: () => 250
   }));
   app.use('/api/v1/auth/login', rateLimit(10, 15 * 60_000));
+  app.use('/api/v1/auth/admin/login', rateLimit(10, 15 * 60_000));
   app.use('/api/v1/auth/register', rateLimit(10, 60 * 60_000));
+  const productionVerifyOtpLimit = rateLimit(20, 15 * 60_000);
+  app.use('/api/v1/auth/verify-otp', (req, res, next) => {
+    if (environment.NODE_ENV === 'test' && req.get('x-sakhi-real-rate-limit') !== '1') {
+      testApiLimit(req, res, next);
+      return;
+    }
+    productionVerifyOtpLimit(req, res, next);
+  });
 
 
   app.get('/', (_req, res) => {
@@ -182,7 +191,9 @@ export function createApp(environment: { NODE_ENV: 'development' | 'test' | 'pro
   app.use('/api/v1/sakhis', sakhiRouter);
   app.use('/api/v1/waitlist', waitlistRouter);
 
-  setupSwagger(app, (environment as { TRUST_PROXY_DIAGNOSTICS?: string }).TRUST_PROXY_DIAGNOSTICS === 'true');
+  if (environment.NODE_ENV !== 'production') {
+    setupSwagger(app, (environment as { TRUST_PROXY_DIAGNOSTICS?: string }).TRUST_PROXY_DIAGNOSTICS === 'true');
+  }
   app.use(notFoundHandler);
   app.use(errorHandler);
 

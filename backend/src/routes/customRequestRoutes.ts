@@ -1,191 +1,297 @@
 import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
-import { db } from '../data/db.js';
-import { AuthenticatedRequest, requireRole } from '../middleware/auth.js';
-import type { CustomDesignRequest, QuoteOffer, Order } from '../types/index.js';
+import mongoose from 'mongoose';
+import { z } from 'zod';
+import { CustomRequest } from '../models/CustomRequest.js';
+import { Notification } from '../models/Notification.js';
+import { Order } from '../models/Order.js';
+import { User } from '../models/User.js';
+import { SakhiProfile } from '../models/SakhiProfile.js';
+import { AuthenticatedRequest, asyncHandler, requireRole } from '../middleware/auth.js';
 
 export const customRequestRouter = Router();
 
-// GET /api/custom-requests
-customRequestRouter.get('/', (req: Request, res: Response) => {
-  const village = req.query.village as string;
-  const auth = (req as AuthenticatedRequest).auth!;
-  const caller = db.users.find(user => user.id === auth.userId);
-  let results = db.customRequests.filter(request => {
-    if (auth.role === 'admin') return true;
-    if (auth.role === 'customer') return request.customerId === auth.userId;
-    return Boolean(caller && request.customerDistrict === caller.district);
-  });
+const createCustomRequestSchema = z.object({
+  requestTitle: z.string().trim().min(3).max(120),
+  clothingCategory: z.string().trim().min(1).max(100),
+  referenceImage: z.string().trim().max(2000).optional(),
+  specialInstructions: z.string().trim().max(2000).optional(),
+  requiredDate: z.string().trim().min(1).max(64),
+  // Accepted from legacy frontend payloads; identity/location always come from auth user
+  customerId: z.string().optional(),
+  customerName: z.string().optional(),
+  customerVillage: z.string().max(100).optional(),
+  customerDistrict: z.string().max(100).optional(),
+  customerState: z.string().max(100).optional()
+}).strict();
 
+const submitQuoteSchema = z.object({
+  price: z.coerce.number().finite().positive().max(100_000),
+  estDays: z.coerce.number().int().min(1).max(365),
+  note: z.string().trim().max(1000).optional(),
+  // Optional legacy display fields ignored in favor of authenticated Sakhi profile
+  tailorId: z.string().optional(),
+  tailorName: z.string().optional(),
+  tailorVillage: z.string().optional(),
+  tailorRating: z.number().optional(),
+  tailorPhone: z.string().optional()
+}).strict();
+
+const acceptQuoteSchema = z.object({
+  offerId: z.string().trim().min(1).max(120),
+  deliveryAddress: z.string().trim().min(5).max(500).optional(),
+  deliveryPincode: z.string().regex(/^\d{6}$/).optional()
+}).strict();
+
+function safeOrderForCustomer(order: any) {
+  const value = typeof order?.toObject === 'function' ? order.toObject() : JSON.parse(JSON.stringify(order));
+  delete value.commissionPercent;
+  delete value.commissionAmount;
+  delete value.sakhiAmount;
+  delete value.payout;
+  delete value.idempotencyKey;
+  delete value.idempotencyFingerprint;
+  return value;
+}
+
+// GET /api/v1/custom-requests
+customRequestRouter.get('/', asyncHandler(async (req: Request, res: Response) => {
+  const village = typeof req.query.village === 'string' && req.query.village.trim()
+    ? req.query.village.trim()
+    : undefined;
+  const auth = (req as AuthenticatedRequest).auth!;
+  const filter: Record<string, unknown> = {};
+
+  if (auth.role === 'customer') {
+    filter.customerId = auth.userId;
+  } else if (auth.role === 'sakhi' || auth.role === 'tailor') {
+    const caller = await User.findById(auth.userId).select('district').lean();
+    if (!caller?.district) {
+      res.json({ success: true, count: 0, data: [] });
+      return;
+    }
+    filter.customerDistrict = caller.district;
+  }
+
+  let results = await CustomRequest.find(filter).sort({ createdAt: -1 }).lean();
   if (village) {
-    results = results.filter(r => r.customerVillage.toLowerCase() === village.toLowerCase());
+    results = results.filter(r => String(r.customerVillage || '').toLowerCase() === village.toLowerCase());
   }
 
   res.json({ success: true, count: results.length, data: results });
-});
+}));
 
-// POST /api/custom-requests (Customer posts photo)
-customRequestRouter.post('/', requireRole('customer'), (req: Request, res: Response) => {
+// POST /api/v1/custom-requests (Customer posts photo)
+customRequestRouter.post('/', requireRole('customer'), asyncHandler(async (req: Request, res: Response) => {
   const auth = (req as AuthenticatedRequest).auth!;
-  const customer = db.users.find(user => user.id === auth.userId);
-  const { requestTitle, clothingCategory, referenceImage, specialInstructions, requiredDate } = req.body;
-  if (!customer || typeof requestTitle !== 'string' || requestTitle.trim().length < 3 || requestTitle.length > 120 ||
-    typeof clothingCategory !== 'string' || clothingCategory.length > 100 || typeof requiredDate !== 'string') {
-    return res.status(400).json({ success: false, message: 'Custom request details are invalid' });
+  const input = createCustomRequestSchema.parse(req.body);
+  const mongoCustomer = await User.findById(auth.userId).select('name village district state').lean();
+  if (!mongoCustomer) {
+    return res.status(404).json({ success: false, message: 'Customer account not found' });
   }
 
-  const newReq: CustomDesignRequest = {
+  const newReq = await CustomRequest.create({
     id: `req_${randomUUID()}`,
-    customerId: customer.id,
-    customerName: customer.name,
-    customerVillage: customer.village,
-    customerDistrict: customer.district,
-    customerState: customer.state,
-    requestTitle: requestTitle.trim(),
-    clothingCategory: clothingCategory.trim(),
-    referenceImage: typeof referenceImage === 'string' ? referenceImage.slice(0, 2000) : '',
-    specialInstructions: specialInstructions || '',
-    requiredDate,
+    customerId: auth.userId,
+    customerName: mongoCustomer.name,
+    customerVillage: mongoCustomer.village || input.customerVillage || '',
+    customerDistrict: mongoCustomer.district || input.customerDistrict || '',
+    customerState: mongoCustomer.state || input.customerState || '',
+    requestTitle: input.requestTitle,
+    clothingCategory: input.clothingCategory,
+    referenceImage: input.referenceImage || '',
+    specialInstructions: input.specialInstructions || '',
+    requiredDate: input.requiredDate,
     createdAt: new Date().toISOString(),
     status: 'open',
     offers: []
-  };
+  });
 
-  db.addCustomRequest(newReq);
-  db.addNotification({
-      id: `n_${randomUUID()}`,
-      targetRole: 'tailor',
-      titleEn: 'New Custom Photo Request Posted',
-      titleHi: 'Ã Â¤Â¨Ã Â¤Â¯Ã Â¤Â¾ Ã Â¤ÂµÃ Â¤Â¿Ã Â¤Â¶Ã Â¥â€¡Ã Â¤Â· Ã Â¤Â¡Ã Â¤Â¿Ã Â¤Å“Ã Â¤Â¼Ã Â¤Â¾Ã Â¤â€¡Ã Â¤Â¨ Ã Â¤Â«Ã Â¥â€¹Ã Â¤Å¸Ã Â¥â€¹ Ã Â¤â€¦Ã Â¤Â¨Ã Â¥ÂÃ Â¤Â°Ã Â¥â€¹Ã Â¤Â§',
-      messageEn: `${newReq.customerName} uploaded a dress photo in ${newReq.customerVillage}.`,
-      messageHi: `${newReq.customerVillage} Ã Â¤Â®Ã Â¥â€¡Ã Â¤â€š ${newReq.customerName} Ã Â¤Â¨Ã Â¥â€¡ Ã Â¤Â¡Ã Â¤Â¿Ã Â¤Å“Ã Â¤Â¼Ã Â¤Â¾Ã Â¤â€¡Ã Â¤Â¨ Ã Â¤â€¦Ã Â¤ÂªÃ Â¤Â²Ã Â¥â€¹Ã Â¤Â¡ Ã Â¤â€¢Ã Â¤Â¿Ã Â¤Â¯Ã Â¤Â¾Ã Â¥Â¤`,
-      timestamp: new Date().toISOString(),
-      isRead: false,
-      type: 'quote'
+  await Notification.create({
+    id: `n_${randomUUID()}`,
+    targetRole: 'tailor',
+    titleEn: 'New Custom Photo Request Posted',
+    titleHi: 'नया कस्टम डिज़ाइन अनुरोध',
+    messageEn: `${newReq.customerName} uploaded a dress photo in ${newReq.customerVillage}.`,
+    messageHi: `${newReq.customerVillage} में ${newReq.customerName} ने नया डिज़ाइन अनुरोध डाला है।`,
+    timestamp: new Date().toISOString(),
+    isRead: false,
+    type: 'quote'
   });
 
   res.status(201).json({ success: true, message: 'Custom request posted to database', data: newReq });
-});
+}));
 
-// POST /api/custom-requests/:id/quotes (Tailor submits quote)
-customRequestRouter.post('/:id/quotes', requireRole('tailor'), (req: Request, res: Response) => {
+// POST /api/v1/custom-requests/:id/quotes (Sakhi submits quote)
+customRequestRouter.post('/:id/quotes', requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const { price, estDays, note } = req.body;
+  const input = submitQuoteSchema.parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailorProfile = db.tailors.find(tailor => tailor.userId === auth.userId);
-  if (!tailorProfile || !Number.isFinite(Number(price)) || Number(price) <= 0 || Number(price) > 100000 ||
-    !Number.isInteger(Number(estDays)) || Number(estDays) < 1 || Number(estDays) > 365 ||
-    (typeof note === 'string' && note.length > 1000)) {
-    return res.status(400).json({ success: false, message: 'Quote details are invalid' });
+  const mongoProfile = await SakhiProfile.findOne({ user: auth.userId, isApproved: true })
+    .populate('user', 'name')
+    .lean();
+  if (!mongoProfile) {
+    return res.status(403).json({ success: false, message: 'Approved Sakhi profile required to submit quotes' });
   }
+  const profileUser = mongoProfile.user as { name?: string } | undefined;
 
-  const requestObj = db.customRequests.find(r => r.id === id);
-  if (!requestObj) {
-    return res.status(404).json({ success: false, message: 'Custom request not found' });
-  }
-
-  const newOffer: QuoteOffer = {
+  const tailorName = profileUser?.name || 'Sakhi';
+  const newOffer = {
     id: `off_${randomUUID()}`,
-    tailorId: tailorProfile.id,
-    tailorName: tailorProfile.name,
-    tailorVillage: tailorProfile.village,
-    tailorRating: tailorProfile.rating,
-    tailorPhone: tailorProfile.phone,
-    price: Number(price),
-    estDays: Number(estDays),
-    note: typeof note === 'string' ? note.trim() : '',
+    tailorId: String(mongoProfile._id),
+    tailorName,
+    tailorVillage: mongoProfile.village || '',
+    tailorRating: Number(mongoProfile.rating ?? 0),
+    tailorPhone: '',
+    price: input.price,
+    estDays: input.estDays,
+    note: input.note || '',
     createdAt: new Date().toISOString()
   };
 
-  db.addOfferToCustomRequest(id, newOffer);
-  db.addNotification({
-      id: `n_${randomUUID()}`,
-      targetRole: 'customer',
-      recipientId: requestObj.customerId,
-      titleEn: `New Price Quote from ${tailorProfile.name}`,
-      titleHi: `${tailorProfile.name} Ã Â¤Â¸Ã Â¥â€¡ Ã Â¤Â¨Ã Â¤Â¯Ã Â¤Â¾ Ã Â¤Â¸Ã Â¤Â¿Ã Â¤Â²Ã Â¤Â¾Ã Â¤Ë† Ã Â¤ÂªÃ Â¥ÂÃ Â¤Â°Ã Â¤Â¸Ã Â¥ÂÃ Â¤Â¤Ã Â¤Â¾Ã Â¤Âµ`,
-      messageEn: `Tailor quoted Ã¢â€šÂ¹${price} for your custom design.`,
-      messageHi: `Ã Â¤Â¦Ã Â¤Â°Ã Â¥ÂÃ Â¤Å“Ã Â¥â‚¬ Ã Â¤Â¨Ã Â¥â€¡ Ã¢â€šÂ¹${price} Ã Â¤â€¢Ã Â¥â‚¬ Ã Â¤Â¦Ã Â¤Â° Ã Â¤â€¢Ã Â¤Â¾ Ã Â¤ÂªÃ Â¥ÂÃ Â¤Â°Ã Â¤Â¸Ã Â¥ÂÃ Â¤Â¤Ã Â¤Â¾Ã Â¤Âµ Ã Â¤Â¦Ã Â¤Â¿Ã Â¤Â¯Ã Â¤Â¾ Ã Â¤Â¹Ã Â¥Ë†Ã Â¥Â¤`,
-      timestamp: new Date().toISOString(),
-      isRead: false,
-      type: 'quote'
+  const updated = await CustomRequest.findOneAndUpdate(
+    { id, status: 'open' },
+    { $push: { offers: newOffer } },
+    { returnDocument: 'after' }
+  ).lean();
+
+  if (!updated) {
+    const exists = await CustomRequest.findOne({ id }).select('status').lean();
+    if (!exists) {
+      return res.status(404).json({ success: false, message: 'Custom request not found' });
+    }
+    return res.status(409).json({ success: false, message: 'This request is no longer accepting quotes' });
+  }
+
+  await Notification.create({
+    id: `n_${randomUUID()}`,
+    targetRole: 'customer',
+    recipientId: updated.customerId,
+    titleEn: `New Price Quote from ${tailorName}`,
+    titleHi: `${tailorName} से नया सिलाई प्रस्ताव`,
+    messageEn: `Tailor quoted ₹${input.price} for your custom design.`,
+    messageHi: `सखी ने आपके डिज़ाइन के लिए ₹${input.price} की दर भेजी है।`,
+    timestamp: new Date().toISOString(),
+    isRead: false,
+    type: 'quote'
   });
 
   res.json({ success: true, message: 'Quote offer submitted', data: newOffer });
-});
+}));
 
-// POST /api/custom-requests/:id/accept-quote (Customer accepts quote)
-customRequestRouter.post('/:id/accept-quote', requireRole('customer'), (req: Request, res: Response) => {
+// POST /api/v1/custom-requests/:id/accept-quote (Customer accepts quote -> creates real Mongoose Order)
+customRequestRouter.post('/:id/accept-quote', requireRole('customer'), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const { offerId } = req.body;
+  const { offerId, deliveryAddress, deliveryPincode } = acceptQuoteSchema.parse(req.body);
+  const auth = (req as AuthenticatedRequest).auth!;
 
-  const requestObj = db.customRequests.find(r => r.id === id);
-  if (!requestObj) {
+  const existingRequest = await CustomRequest.findOne({ id }).lean();
+  if (!existingRequest) {
     return res.status(404).json({ success: false, message: 'Request not found' });
   }
-  const auth = (req as AuthenticatedRequest).auth!;
-  if (requestObj.customerId !== auth.userId) {
-    return res.status(403).json({ success: false, message: 'You cannot accept a quote for this request' });
+  if (existingRequest.customerId !== auth.userId) {
+    return res.status(404).json({ success: false, message: 'Request not found' });
   }
-  const idempotencyKey = `${id}_${String(offerId || '')}`;
-  const prior = db.getIdempotencyRecord('accept-quote', idempotencyKey);
-  if (prior) {
-    if (prior.ownerId !== auth.userId) return res.status(409).json({ success: false, message: 'Idempotency key conflict' });
-    return res.json({ success: true, replayed: true, data: JSON.parse(prior.responseJson) });
+
+  const idempotencyKey = `custom_${id}_${offerId}`;
+  const priorOrder = await Order.findOne({ customer: auth.userId, idempotencyKey }).select('+deliveryAddress').lean();
+  if (priorOrder) {
+    return res.json({ success: true, replayed: true, data: safeOrderForCustomer(priorOrder) });
   }
-  if (requestObj.status !== 'open') {
+
+  if (existingRequest.status !== 'open') {
     return res.status(409).json({ success: false, message: 'This request already has an accepted quote' });
   }
 
-  const offer = requestObj.offers.find(o => o.id === offerId);
+  const offer = (existingRequest.offers || []).find((o: { id: string }) => o.id === offerId);
   if (!offer) {
     return res.status(404).json({ success: false, message: 'Offer not found' });
   }
+  if (!mongoose.isValidObjectId(offer.tailorId)) {
+    return res.status(409).json({ success: false, message: 'This quote is not linked to a valid Sakhi profile' });
+  }
 
-  // Convert to order
-  const now = new Date().toISOString();
-  const createdOrder: Order = {
-    id: `ord_${randomUUID()}`,
-    orderNumber: `SK-${new Date().getFullYear()}-${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`,
-    customerId: requestObj.customerId,
-    customerName: requestObj.customerName,
-    customerPhone: db.users.find(user => user.id === requestObj.customerId)?.phone || '',
-    customerVillage: requestObj.customerVillage,
-    customerDistrict: requestObj.customerDistrict,
-    customerState: requestObj.customerState,
-    tailorId: offer.tailorId,
-    tailorName: offer.tailorName,
-    tailorVillage: offer.tailorVillage,
-    tailorPhone: offer.tailorPhone,
-    categoryId: 'custom',
-    categoryName: requestObj.clothingCategory,
-    designTitle: requestObj.requestTitle,
-    designImage: requestObj.referenceImage,
-    price: offer.price,
-    advancePaid: 0,
-    paymentMethod: 'cod',
-    paymentStatus: 'cash_pending',
-    status: 'assigned',
-    handoverMethod: 'customer_drop',
-    hasDeliveryAvailable: false,
-    measurements: 'Handover during drop',
-    specialInstructions: `${requestObj.specialInstructions} (Quote Note: ${offer.note})`,
-    requiredDate: requestObj.requiredDate,
-    createdAt: now,
-    updatedAt: now,
-    statusHistory: [
-      { status: 'requested', labelEn: 'Order requested', labelHi: 'ऑर्डर भेजा गया', timestamp: now },
-      { status: 'assigned', labelEn: 'Waiting for Sakhi', labelHi: 'सखी की स्वीकृति का इंतज़ार', timestamp: now }
-    ]
-  };
+  const parsedDeadline = Date.parse(existingRequest.requiredDate);
+  const deadline = Number.isFinite(parsedDeadline) && parsedDeadline > Date.now()
+    ? new Date(parsedDeadline)
+    : new Date(Date.now() + offer.estDays * 86_400_000);
+  const resolvedAddress = deliveryAddress
+    || [existingRequest.customerVillage, existingRequest.customerDistrict, existingRequest.customerState].filter(Boolean).join(', ')
+    || 'Customer drop-off';
 
-  if (!db.acceptCustomRequestQuote(id, offerId)) throw new Error('Quote has already been accepted');
-  db.addOrder(createdOrder);
-  db.addIdempotencyRecord('accept-quote', idempotencyKey, auth.userId, createdOrder);
+  const session = await mongoose.startSession();
+  let createdOrder: InstanceType<typeof Order> | undefined;
+  let conflictMessage = '';
+  try {
+    await session.withTransaction(async () => {
+      const claimed = await CustomRequest.findOneAndUpdate(
+        { id, customerId: auth.userId, status: 'open' },
+        { $set: { status: 'quote_accepted', acceptedQuoteId: offerId } },
+        { returnDocument: 'after', session }
+      );
+      if (!claimed) {
+        conflictMessage = 'This request already has an accepted quote';
+        return;
+      }
+
+      const now = new Date();
+      const [order] = await Order.create([{
+        orderNumber: `SK-${now.getFullYear()}-${randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`,
+        customer: new mongoose.Types.ObjectId(auth.userId),
+        idempotencyKey,
+        sakhi: new mongoose.Types.ObjectId(offer.tailorId),
+        service: null,
+        ...(deliveryPincode ? { deliveryPincode } : {}),
+        unitPrice: offer.price,
+        deliveryFee: 0,
+        estimatedDays: offer.estDays,
+        designAdjustment: 0,
+        pricingSource: 'legacy',
+        items: [{ quantity: 1, title: existingRequest.requestTitle, unitPrice: offer.price }],
+        measurements: { note: 'Handover during drop' },
+        fabricProvidedBy: 'customer',
+        referenceImages: existingRequest.referenceImage && /^https:\/\//i.test(existingRequest.referenceImage)
+          ? [existingRequest.referenceImage]
+          : [],
+        deadline,
+        status: 'assigned',
+        paymentMethod: 'cod',
+        paymentStatus: 'cash_pending',
+        statusHistory: [
+          { status: 'requested', changedBy: new mongoose.Types.ObjectId(auth.userId), at: now, note: 'Custom request quote accepted' },
+          { status: 'assigned', changedBy: new mongoose.Types.ObjectId(auth.userId), at: now, note: `Assigned from quote ${offerId}` }
+        ],
+        totalAmount: offer.price,
+        advancePaid: 0,
+        commissionPercent: 0,
+        commissionAmount: 0,
+        sakhiAmount: offer.price,
+        deliveryAddress: resolvedAddress,
+        notes: [existingRequest.specialInstructions, offer.note ? `(Quote Note: ${offer.note})` : ''].filter(Boolean).join(' ')
+      }], { session });
+
+      await CustomRequest.updateOne(
+        { id },
+        { $set: { acceptedOrderId: String(order._id) } },
+        { session }
+      );
+      createdOrder = order;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  if (conflictMessage || !createdOrder) {
+    const existing = await Order.findOne({ customer: auth.userId, idempotencyKey }).select('+deliveryAddress').lean();
+    if (existing) {
+      return res.json({ success: true, replayed: true, data: safeOrderForCustomer(existing) });
+    }
+    return res.status(409).json({ success: false, message: conflictMessage || 'This request already has an accepted quote' });
+  }
 
   res.json({
     success: true,
     message: 'Quote accepted and order created in database successfully',
-    data: createdOrder
+    data: safeOrderForCustomer(createdOrder)
   });
-});
+}));

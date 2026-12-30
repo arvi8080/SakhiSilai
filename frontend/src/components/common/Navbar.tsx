@@ -23,7 +23,7 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
     <>
       <header className="sticky top-0 z-50 mx-auto w-full tape-motif">
         <div className="glass-nav mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             {/* BRAND LOGO & TAGLINE */}
             <Link
               to={getPathForTab('home')}
@@ -31,37 +31,37 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
               onClick={() => {
                 setIsMobileMenuOpen(false);
               }}
-              className="flex items-center gap-2 sm:gap-3 text-left"
+              className="flex shrink-0 items-center gap-2 sm:gap-3 text-left"
             >
-              <div className="w-11 h-11 rounded-lg bg-[#24324A] flex items-center justify-center text-[#D89B24]">
+              <div className="w-11 h-11 shrink-0 rounded-lg bg-[#24324A] flex items-center justify-center text-[#D89B24]">
                 <Scissors className="w-5 h-5 rotate-45" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-1">
-                  <span className="font-extrabold text-xl text-[#24324A] tracking-tight">
+                  <span className="font-extrabold text-xl text-[#24324A] tracking-tight whitespace-nowrap">
                     Sakhi<span className="text-[#9E2F35]">Silai</span>
                   </span>
                 </div>
-                <p className="text-xs font-bold text-[#24324A]">
+                <p className="text-xs font-bold text-[#24324A] whitespace-nowrap">
                   Ghar Se Hunar, Apni Kamai.
                 </p>
               </div>
             </Link>
 
             {/* DESKTOP NAVIGATION LINKS */}
-            <nav className="hidden md:flex items-center gap-2 text-xs font-extrabold text-[#2A1B3D]">
+            <nav aria-label={lang === 'hi' ? 'मुख्य नेविगेशन' : 'Main navigation'} className="hidden lg:flex items-center gap-1 text-xs font-extrabold text-[#2A1B3D]">
               {[
                 ['home', lang === 'hi' ? 'होम' : 'Home'],
                 ['how_it_works', lang === 'hi' ? 'कैसे काम करता है' : 'How It Works'],
                 ['services', lang === 'hi' ? 'सेवाएं' : 'Services'],
-                ['find_tailors', lang === 'hi' ? 'डिज़ाइन देखें' : 'Browse Designs'],
+                ['find_tailors', lang === 'hi' ? 'दर्जी खोजें' : 'Find Tailors'],
                 ['about', lang === 'hi' ? 'हमारे बारे में' : 'About Us'],
                 ['contact', lang === 'hi' ? 'संपर्क करें' : 'Contact Us']
               ].map(([tabKey, label]) => (
                 <NavLink
                   key={tabKey}
                   to={getPathForTab(tabKey)}
-                  className={({ isActive }) => `rounded-full px-3 py-2 transition-all ${
+                  className={({ isActive }) => `inline-flex items-center justify-center whitespace-nowrap rounded-full px-3 py-2 leading-none transition-all ${
                     isActive
                       ? 'bg-[#FFF1F6] text-[#E91E63] shadow-sm ring-1 ring-pink-100'
                       : 'text-[#2A1B3D] hover:bg-[#FFF8FA] hover:text-[#E91E63]'
@@ -73,7 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
             </nav>
 
             {/* RIGHT SIDE ACTIONS */}
-            <div className="flex items-center gap-0 min-[360px]:gap-1 min-[400px]:gap-2 sm:gap-3">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
               <button
                 type="button"
                 onClick={onToggleTheme}
@@ -87,8 +87,10 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
 
               {/* Language Selector */}
               <button
+                type="button"
                 onClick={() => setLang(lang === 'hi' ? 'en' : 'hi')}
-                className="flex max-w-20 items-center gap-1 rounded-lg border border-pink-200/70 bg-[#FFF5F8] px-2 py-1.5 text-xs font-bold text-[#E91E63] shadow-sm transition hover:bg-[#FFE3EE]"
+                aria-label={lang === 'hi' ? 'Switch language to English' : 'भाषा हिंदी में बदलें'}
+                className="flex max-w-20 items-center justify-center gap-1 rounded-lg border border-pink-200/70 bg-[#FFF5F8] px-2.5 py-1.5 text-xs font-bold text-[#E91E63] shadow-sm transition hover:bg-[#FFE3EE]"
               >
                 <span className="truncate">{lang === 'hi' ? 'EN' : 'हिं'}</span>
               </button>
@@ -116,12 +118,14 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => {
                       logout();
                       setActiveTab('home');
                     }}
+                    aria-label={lang === 'hi' ? 'लॉगआउट' : 'Logout'}
                     title={lang === 'hi' ? 'लॉगआउट' : 'Logout'}
-                    className="p-1.5 text-stone-500 hover:text-red-600 rounded-full hover:bg-stone-100 transition"
+                    className="inline-flex items-center justify-center p-2 text-stone-500 hover:text-red-600 rounded-full hover:bg-stone-100 transition"
                   >
                     <LogOut className="w-4 h-4" />
                   </button>
@@ -129,16 +133,18 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
               ) : (
                 <>
                   <button
+                    type="button"
                     onClick={() => setActiveTab('login')}
-                    className="hidden sm:flex items-center gap-1.5 text-stone-700 hover:text-[#E91E63] px-3 py-1.5 rounded-full text-xs font-bold transition"
+                    className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap text-stone-700 hover:text-[#E91E63] px-3 py-1.5 rounded-full text-xs font-bold transition"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>{lang === 'hi' ? 'लॉगिन' : 'Login'}</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => setActiveTab('register')}
-                    className="hidden items-center gap-1.5 rounded-lg px-5 py-2 bg-linear-to-r from-[#E91E63] to-[#D81B60] text-white font-extrabold text-xs shadow-md transition active:scale-95 sm:flex"
+                    className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 bg-linear-to-r from-[#E91E63] to-[#D81B60] text-white font-extrabold text-xs shadow-md transition active:scale-95 sm:inline-flex"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>{lang === 'hi' ? 'जुड़ें' : 'Join Now'}</span>
@@ -148,8 +154,11 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
 
               {/* Mobile Hamburger */}
               <button
+                type="button"
                 onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-                className="md:hidden p-2 text-stone-700 rounded-full hover:bg-pink-50"
+                aria-label={isMobileMenuOpen ? (lang === 'hi' ? 'मेनू बंद करें' : 'Close menu') : (lang === 'hi' ? 'मेनू खोलें' : 'Open menu')}
+                aria-expanded={isMobileMenuOpen}
+                className="lg:hidden inline-flex items-center justify-center p-2 text-stone-700 rounded-full hover:bg-pink-50"
               >
                 {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
@@ -159,7 +168,7 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
 
         {/* Mobile Dropdown Menu */}
         {isMobileMenuOpen && (
-          <div className="md:hidden bg-white/95 backdrop-blur-md rounded-2xl mt-2 p-4 border border-pink-100 shadow-xl space-y-2 text-xs font-bold text-[#2A1B3D] animate-fade-in">
+          <div className="lg:hidden bg-white/95 backdrop-blur-md rounded-2xl mt-2 p-4 border border-pink-100 shadow-xl space-y-2 text-xs font-bold text-[#2A1B3D] animate-fade-in">
             <button
               onClick={() => {
                 setActiveTab('home');
@@ -188,13 +197,14 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
               {lang === 'hi' ? 'सेवाएं' : 'Services'}
             </button>
             <button
+              type="button"
               onClick={() => {
                 setActiveTab('find_tailors');
                 setIsMobileMenuOpen(false);
               }}
               className="w-full text-left py-2 px-3 hover:bg-pink-50 rounded-xl"
             >
-              {lang === 'hi' ? 'डिज़ाइन देखें' : 'Browse Designs'}
+              {lang === 'hi' ? 'दर्जी खोजें' : 'Find Tailors'}
             </button>
             <button
               onClick={() => {
@@ -213,6 +223,21 @@ export const Navbar: React.FC<NavbarProps> = ({ setActiveTab, isDarkMode, onTogg
               className="w-full text-left py-2 px-3 hover:bg-pink-50 rounded-xl"
             >
               {lang === 'hi' ? 'संपर्क करें' : 'Contact Us'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onToggleTheme();
+                setIsMobileMenuOpen(false);
+              }}
+              className="w-full flex items-center gap-2 text-left py-2 px-3 hover:bg-pink-50 rounded-xl"
+            >
+              {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              <span>
+                {isDarkMode
+                  ? (lang === 'hi' ? 'लाइट मोड चालू करें' : 'Switch to Light Mode')
+                  : (lang === 'hi' ? 'डार्क मोड चालू करें' : 'Switch to Dark Mode')}
+              </span>
             </button>
             {isLoggedIn ? (
               <>

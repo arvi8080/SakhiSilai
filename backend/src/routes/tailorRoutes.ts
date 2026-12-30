@@ -2,7 +2,6 @@ import { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { db } from '../data/db.js';
 import { computeHyperlocalMatches } from '../services/matchingService.js';
 import { AuthenticatedRequest, asyncHandler, requireAuth, requireRole } from '../middleware/auth.js';
 import type { DesignCatalogItem, TailorProfile } from '../types/index.js';
@@ -71,6 +70,7 @@ interface ProfileWithUser {
   completedOrders?: number;
   capacityPerWeek?: number;
   reservedCount?: number;
+  reservationWeekStart?: Date | string;
   availability?: 'available' | 'limited' | 'unavailable';
   startingPrice?: number;
   skills?: string[];
@@ -108,7 +108,17 @@ function toDesignCatalogItem(design: DesignCatalogItem, tailorName: string): Des
   };
 }
 
+function getCurrentWeekStartMs(): number {
+  const weekStart = new Date();
+  weekStart.setUTCHours(0, 0, 0, 0);
+  weekStart.setUTCDate(weekStart.getUTCDate() - weekStart.getUTCDay());
+  return weekStart.getTime();
+}
+
 function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
+  const currentWeekStart = getCurrentWeekStartMs();
+  const profileWeekStart = profile.reservationWeekStart ? new Date(profile.reservationWeekStart).getTime() : null;
+  const activeCount = profileWeekStart === currentWeekStart ? Number(profile.reservedCount) || 0 : 0;
   return {
     id: String(profile._id),
     userId: String((profile.user as ProfileUser & { _id?: unknown })._id || ''),
@@ -128,7 +138,7 @@ function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
       ? profile.availability
       : 'available',
     maxActiveOrders: Number(profile.capacityPerWeek) || 0,
-    currentActiveOrders: Number(profile.reservedCount) || 0,
+    currentActiveOrders: activeCount,
     servicesOffered: [],
     startingPrice: Number(profile.startingPrice) || 300,
     estCompletionDays: 3,
@@ -140,13 +150,39 @@ function toTailorLocationProfile(profile: ProfileWithUser): TailorProfile {
   };
 }
 
-// GET /api/tailors
-tailorRouter.get('/', (_req: Request, res: Response) => {
-  const tailors = db.tailors.map(tailor => ({ ...tailor, phone: '', addressApprox: tailor.village, addressFull: undefined }));
-  res.json({ success: true, count: tailors.length, data: tailors });
-});
+function toPublicTailorProfile(profile: ProfileWithUser) {
+  const currentWeekStart = getCurrentWeekStartMs();
+  const profileWeekStart = profile.reservationWeekStart ? new Date(profile.reservationWeekStart).getTime() : null;
+  const activeCount = profileWeekStart === currentWeekStart ? Number(profile.reservedCount) || 0 : 0;
+  return {
+    id: String(profile._id),
+    name: profile.user.name,
+    avatar: profile.user.avatar || '',
+    state: profile.state,
+    district: profile.district,
+    village: profile.village,
+    bio: profile.bio || '',
+    experienceYears: Number(profile.experienceYears) || 0,
+    rating: Number(profile.rating) || 0,
+    reviewCount: Number(profile.ratingCount) || 0,
+    completedOrdersCount: Number(profile.completedOrders) || 0,
+    availability: profile.availability === 'limited' || profile.availability === 'unavailable'
+      ? profile.availability
+      : 'available' as const,
+    maxActiveOrders: Number(profile.capacityPerWeek) || 0,
+    currentActiveOrders: activeCount,
+    servicesOffered: [] as string[],
+    startingPrice: Number(profile.startingPrice) || 300,
+    estCompletionDays: 3,
+    skills: profile.skills || [],
+    galleryImages: profile.galleryImages || [],
+    isVerified: true,
+    applicationStatus: 'approved' as const,
+    joinedDate: profile.createdAt instanceof Date ? profile.createdAt.toISOString().slice(0, 10) : ''
+  };
+}
 
-// GET /api/tailors/me
+// GET /api/v1/tailors/me
 tailorRouter.get('/me', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const auth = (req as AuthenticatedRequest).auth!;
   const profile = await SakhiProfile.findOne({ user: auth.userId })
@@ -166,12 +202,17 @@ tailorRouter.get('/me', requireAuth, requireRole('tailor'), asyncHandler(async (
 }));
 
 // GET /api/tailors/nearby
+const nearbyQuerySchema = z.object({
+  state: z.string().trim().max(100).optional(),
+  district: z.string().trim().max(100).optional(),
+  village: z.string().trim().max(100).optional()
+});
+
 tailorRouter.get('/nearby', asyncHandler(async (req: Request, res: Response) => {
-  const queryValue = (value: unknown, fallback: string) =>
-    typeof value === 'string' && value.trim() ? value.trim() : fallback;
-  const state = queryValue(req.query.state, 'Uttar Pradesh');
-  const district = queryValue(req.query.district, 'Lucknow');
-  const village = queryValue(req.query.village, 'Mohanlalganj');
+  const input = nearbyQuerySchema.parse(req.query);
+  const state = input.state || 'Uttar Pradesh';
+  const district = input.district || 'Lucknow';
+  const village = input.village || 'Mohanlalganj';
   const profiles = await SakhiProfile.find({ isApproved: true })
     .populate('user', 'name phone avatar role isActive isBlocked')
     .lean();
@@ -179,7 +220,7 @@ tailorRouter.get('/nearby', asyncHandler(async (req: Request, res: Response) => 
     .filter(isActiveApprovedProfile)
     .filter(profile => [profile.state, profile.district, profile.village]
       .every(value => typeof value === 'string' && value.trim()))
-    .map(toTailorLocationProfile);
+    .map(toPublicTailorProfile);
   const matches = computeHyperlocalMatches(allTailors, state, district, village);
   res.json({ success: true, count: matches.length, data: matches });
 }));
@@ -220,17 +261,7 @@ tailorRouter.get('/:id/designs', asyncHandler(async (req: Request, res: Response
   });
 }));
 
-// GET /api/tailors/:id
-tailorRouter.get('/:id', (req: Request, res: Response) => {
-  const { id } = req.params;
-  const tailor = db.tailors.find(t => t.id === id || t.userId === id);
-  if (!tailor) {
-    return res.status(404).json({ success: false, message: 'Tailor profile not found' });
-  }
-  res.json({ success: true, data: { ...tailor, phone: '', addressApprox: tailor.village, addressFull: undefined } });
-});
-
-// PATCH /api/tailors/:id
+// PATCH /api/v1/tailors/:id
 // Tailor can edit their own public profile and service information
 
 tailorRouter.patch('/:id', requireAuth, requireRole('tailor', 'admin'), asyncHandler(async (req: Request, res: Response) => {
@@ -285,15 +316,18 @@ tailorRouter.patch('/:id', requireAuth, requireRole('tailor', 'admin'), asyncHan
   const updated = await SakhiProfile.findById(id)
     .populate('user', 'name phone avatar role isActive isBlocked')
     .lean();
-  if (!isActiveApprovedProfile(updated)) {
+  if (!updated || (!isActiveApprovedProfile(updated) && auth.role !== 'admin')) {
     return res.status(404).json({ success: false, message: 'Tailor profile not found' });
   }
+  const updatedUser = updated.user as ProfileUser | null | undefined;
   res.json({
     success: true,
     message: 'Tailor profile updated',
     data: {
-      ...toTailorLocationProfile(updated),
-      phone: updated.user.phone || '',
+      ...toTailorLocationProfile(updated as unknown as ProfileWithUser),
+      isVerified: Boolean(updated.isApproved),
+      applicationStatus: updated.isApproved ? 'approved' : (updated.applicationStatus || 'pending'),
+      phone: updatedUser?.phone || '',
       addressApprox: updated.areaLabel || updated.village
     }
   });
@@ -350,27 +384,7 @@ tailorRouter.delete('/:id/gallery/:imageIndex', requireAuth, requireRole('tailor
   });
 }));
 
-// POST /api/tailors/:id/capacity
-tailorRouter.post('/:id/capacity', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {
-  const { id } = req.params;
-  const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(item => item.id === id && item.userId === auth.userId);
-
-  if (!tailor) {
-    return res.status(404).json({ success: false, message: 'Tailor profile not found for this account' });
-  }
-
-  const maxActiveOrders = Number(req.body.maxActiveOrders);
-  if (!Number.isInteger(maxActiveOrders) || maxActiveOrders < 1 || maxActiveOrders > 50) {
-    return res.status(400).json({ success: false, message: 'Capacity must be between 1 and 50 active orders' });
-  }
-
-  db.updateTailorCapacity(id, maxActiveOrders);
-  const updated = db.tailors.find(item => item.id === id);
-  res.json({ success: true, message: 'Tailor capacity updated', data: updated });
-});
-
-// POST /api/tailors/:id/designs
+// POST /api/v1/tailors/:id/designs
 tailorRouter.post('/:id/designs', requireAuth, requireRole('tailor'), asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
   const auth = (req as AuthenticatedRequest).auth!;
@@ -473,16 +487,3 @@ tailorRouter.delete('/:id/designs/:designId', requireAuth, requireRole('tailor')
   }
   res.json({ success: true, message: 'Design removed from catalog' });
 }));
-
-// POST /api/tailors/availability
-tailorRouter.post('/availability', requireAuth, requireRole('tailor'), (req: Request, res: Response) => {
-  const { tailorId, availability } = req.body;
-  const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = db.tailors.find(t => t.id === tailorId);
-  if (!tailor || tailor.userId !== auth.userId || !['available', 'limited', 'unavailable'].includes(availability)) {
-    return res.status(404).json({ success: false, message: 'Tailor profile not found' });
-  }
-  db.updateTailorAvailability(tailorId, availability);
-  const updated = db.tailors.find(t => t.id === tailorId);
-  res.json({ success: true, message: `Availability status updated to ${availability}`, data: updated });
-});

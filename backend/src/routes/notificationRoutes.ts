@@ -1,72 +1,99 @@
 import { Router, Request, Response } from 'express';
-import { db } from '../data/db.js';
-import { AuthenticatedRequest, requireRole } from '../middleware/auth.js';
-import type { SystemNotification } from '../types/index.js';
+import { randomUUID } from 'crypto';
+import { z } from 'zod';
+import { Notification } from '../models/Notification.js';
+import { SakhiProfile } from '../models/SakhiProfile.js';
+import { AuthenticatedRequest, asyncHandler, requireRole } from '../middleware/auth.js';
 
 export const notificationRouter = Router();
 
-// GET /api/notifications
-notificationRouter.get('/', (req: Request, res: Response) => {
+const notificationCreateSchema = z.object({
+  titleEn: z.string().trim().min(1).max(160),
+  titleHi: z.string().trim().max(160).optional(),
+  messageEn: z.string().trim().max(2000),
+  messageHi: z.string().trim().max(2000).optional(),
+  targetRole: z.enum(['all', 'customer', 'tailor', 'sakhi', 'admin']),
+  recipientId: z.string().trim().min(1).max(100).optional(),
+  type: z.enum(['order', 'quote', 'admin', 'payment', 'review', 'system']).optional()
+}).strict();
+
+const broadcastSchema = z.object({
+  titleEn: z.string().trim().min(1).max(160),
+  titleHi: z.string().trim().max(160).optional(),
+  messageEn: z.string().trim().max(2000),
+  messageHi: z.string().trim().max(2000).optional(),
+  targetRole: z.enum(['all', 'customer', 'tailor', 'sakhi'])
+}).strict();
+
+// GET /api/v1/notifications
+notificationRouter.get('/', asyncHandler(async (req: Request, res: Response) => {
   const auth = (req as AuthenticatedRequest).auth!;
-  const tailor = auth.role === 'tailor' ? db.tailors.find(item => item.userId === auth.userId) : undefined;
+  const isTailor = auth.role === 'sakhi' || auth.role === 'tailor';
+  const sakhiProfile = isTailor
+    ? await SakhiProfile.findOne({ user: auth.userId }).select('_id').lean()
+    : null;
+  const profileId = sakhiProfile ? String(sakhiProfile._id) : undefined;
 
-  const results = db.notifications.filter(notification => auth.role === 'admin' ||
-    notification.targetRole === 'all' ||
-    notification.recipientId === auth.userId ||
-    (tailor && notification.recipientId === tailor.id)
-  );
-
-  res.json({ success: true, count: results.length, data: results });
-});
-
-// POST /api/notifications
-notificationRouter.post('/', requireRole('admin'), (req: Request, res: Response) => {
-  const { titleEn, titleHi, messageEn, messageHi, targetRole, recipientId, type } = req.body;
-  if (!['all', 'customer', 'tailor', 'admin'].includes(targetRole) ||
-    typeof titleEn !== 'string' || titleEn.trim().length < 1 || titleEn.length > 160 ||
-    typeof messageEn !== 'string' || messageEn.length > 2000) {
-    return res.status(400).json({ success: false, message: 'Notification details are invalid' });
+  let filter: Record<string, unknown> = {};
+  if (auth.role !== 'admin') {
+    const recipientMatch = profileId ? [auth.userId, profileId] : [auth.userId];
+    const broadcastRoles = auth.role === 'customer'
+      ? ['all', 'customer']
+      : ['all', 'tailor', 'sakhi'];
+    filter = {
+      $or: [
+        { recipientId: { $in: recipientMatch } },
+        {
+          $and: [
+            { $or: [{ recipientId: { $exists: false } }, { recipientId: null }, { recipientId: '' }] },
+            { targetRole: { $in: broadcastRoles } }
+          ]
+        }
+      ]
+    };
   }
 
-  const newNotif: SystemNotification = {
-    id: 'n_' + Date.now(),
-    targetRole: targetRole || 'all',
-    recipientId,
-    titleEn: titleEn || 'System Notification',
-    titleHi: titleHi || titleEn || 'Ã Â¤â€¦Ã Â¤Â§Ã Â¤Â¿Ã Â¤Â¸Ã Â¥â€šÃ Â¤Å¡Ã Â¤Â¨Ã Â¤Â¾',
-    messageEn: messageEn || '',
-    messageHi: messageHi || messageEn || '',
+  const results = await Notification.find(filter).sort({ timestamp: -1 }).limit(200).lean();
+  res.json({ success: true, count: results.length, data: results });
+}));
+
+// POST /api/v1/notifications
+notificationRouter.post('/', requireRole('admin'), asyncHandler(async (req: Request, res: Response) => {
+  const input = notificationCreateSchema.parse(req.body);
+  const normalizedTargetRole = input.targetRole === 'sakhi' ? 'tailor' : input.targetRole;
+
+  const newNotif = await Notification.create({
+    id: `n_${randomUUID()}`,
+    targetRole: normalizedTargetRole,
+    recipientId: input.recipientId,
+    titleEn: input.titleEn,
+    titleHi: input.titleHi || input.titleEn || 'सूचना',
+    messageEn: input.messageEn,
+    messageHi: input.messageHi || input.messageEn,
     timestamp: new Date().toISOString(),
     isRead: false,
-    type: type || 'admin'
-  };
+    type: input.type || 'admin'
+  });
 
-  db.addNotification(newNotif);
   res.status(201).json({ success: true, message: 'Notification sent successfully', data: newNotif });
-});
+}));
 
-// POST /api/notifications/broadcast
-notificationRouter.post('/broadcast', requireRole('admin'), (req: Request, res: Response) => {
-  const { titleEn, titleHi, messageEn, messageHi, targetRole } = req.body;
-  if (!['all', 'customer', 'tailor'].includes(targetRole) ||
-    typeof titleEn !== 'string' || titleEn.trim().length < 1 || titleEn.length > 160 ||
-    typeof messageEn !== 'string' || messageEn.length > 2000) {
-    return res.status(400).json({ success: false, message: 'Broadcast details are invalid' });
-  }
+// POST /api/v1/notifications/broadcast
+notificationRouter.post('/broadcast', requireRole('admin'), asyncHandler(async (req: Request, res: Response) => {
+  const input = broadcastSchema.parse(req.body);
+  const normalizedTargetRole = input.targetRole === 'sakhi' ? 'tailor' : input.targetRole;
 
-  const newNotif: SystemNotification = {
-    id: 'n_' + Date.now(),
-    targetRole: targetRole || 'all',
-    titleEn,
-    titleHi: titleHi || titleEn,
-    messageEn,
-    messageHi: messageHi || messageEn,
+  const newNotif = await Notification.create({
+    id: `n_${randomUUID()}`,
+    targetRole: normalizedTargetRole,
+    titleEn: input.titleEn,
+    titleHi: input.titleHi || input.titleEn,
+    messageEn: input.messageEn,
+    messageHi: input.messageHi || input.messageEn,
     timestamp: new Date().toISOString(),
     isRead: false,
     type: 'admin'
-  };
+  });
 
-  db.addNotification(newNotif);
   res.status(201).json({ success: true, message: 'Broadcast notification sent to database', data: newNotif });
-});
-
+}));

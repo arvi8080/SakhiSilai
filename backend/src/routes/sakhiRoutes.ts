@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { SakhiProfile } from '../models/SakhiProfile.js';
 import { User } from '../models/User.js';
+import { RefreshToken } from '../models/RefreshToken.js';
 import { asyncHandler, requireAuth, requireRole, type AuthenticatedRequest } from '../middleware/auth.js';
 import { writeAudit } from '../services/auditService.js';
 import { Service } from '../models/Domain.js';
@@ -147,7 +148,7 @@ sakhiRouter.patch('/me', requireAuth, requireRole('sakhi', 'tailor'), asyncHandl
     availability: z.enum(['available', 'limited', 'unavailable']).optional(),
     skills: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
     capacityPerWeek: z.number().int().min(0).max(200).optional()
-  }).parse(req.body);
+  }).strict().parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
   const profile = await SakhiProfile.findOneAndUpdate(
     { user: auth.userId },
@@ -212,32 +213,53 @@ sakhiRouter.get('/:id/services', asyncHandler(async (req, res) => {
 }));
 
 sakhiRouter.patch('/:id/approval', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
-  const input = z.object({ isApproved: z.boolean() }).parse(req.body);
+  const input = z.object({ isApproved: z.boolean() }).strict().parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
   const profile = await SakhiProfile.findByIdAndUpdate(req.params.id, {
     $set: {
       isApproved: input.isApproved,
       applicationStatus: input.isApproved ? 'approved' : 'rejected'
     }
-  }, { new: true });
+  }, { returnDocument: 'after' });
   if (!profile) {
     res.status(404).json({ success: false, message: 'Sakhi profile not found.', code: 'NOT_FOUND' });
     return;
   }
-  await User.findByIdAndUpdate(profile.user, { $set: { role: input.isApproved ? 'sakhi' : 'customer' } });
+  const targetRole = input.isApproved ? 'sakhi' : 'customer';
+  const changed = await User.findOneAndUpdate(
+    { _id: profile.user, role: { $ne: targetRole } },
+    { $set: { role: targetRole }, $inc: { tokenVersion: 1 } },
+    { returnDocument: 'after' }
+  );
+  if (changed) {
+    await RefreshToken.updateMany(
+      { user: profile.user, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
+  }
   await writeAudit({ actor: auth.userId, action: 'sakhi.approval', entity: 'SakhiProfile', entityId: String(profile._id), ip: req.ip, meta: { isApproved: input.isApproved } });
   res.json({ success: true, data: profile });
 }));
 
 sakhiRouter.patch('/:id/block', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
-  const input = z.object({ isBlocked: z.boolean() }).parse(req.body);
+  const input = z.object({ isBlocked: z.boolean() }).strict().parse(req.body);
   const auth = (req as AuthenticatedRequest).auth!;
   const profile = await SakhiProfile.findById(req.params.id);
   if (!profile) {
     res.status(404).json({ success: false, message: 'Sakhi profile not found.', code: 'NOT_FOUND' });
     return;
   }
-  await User.findByIdAndUpdate(profile.user, { $set: { isBlocked: input.isBlocked } });
+  const changed = await User.findOneAndUpdate(
+    { _id: profile.user, isBlocked: { $ne: input.isBlocked } },
+    { $set: { isBlocked: input.isBlocked }, $inc: { tokenVersion: 1 } },
+    { returnDocument: 'after' }
+  );
+  if (changed) {
+    await RefreshToken.updateMany(
+      { user: profile.user, revokedAt: null },
+      { $set: { revokedAt: new Date() } }
+    );
+  }
   await writeAudit({ actor: auth.userId, action: 'sakhi.block', entity: 'SakhiProfile', entityId: String(profile._id), ip: req.ip, meta: { isBlocked: input.isBlocked } });
   res.json({ success: true, data: profile });
 }));

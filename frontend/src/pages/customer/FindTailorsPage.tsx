@@ -17,7 +17,7 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
   selectedCategoryFilter,
   selectedPincodeFilter
 }) => {
-  const { tailors, categories, selectedState, selectedDistrict, selectedVillage } = useData();
+  const { tailors, tailorsLoading, categories, selectedState, selectedDistrict, selectedVillage } = useData();
   const { t, lang } = useLanguage();
 
   const [category, setCategory] = useState<string>(selectedCategoryFilter || 'all');
@@ -25,21 +25,28 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [serviceSakhiIds, setServiceSakhiIds] = useState<string[] | null>(null);
+  const [isFilteringPincode, setIsFilteringPincode] = useState<boolean>(false);
   const [pincode, setPincode] = useState(selectedPincodeFilter || '');
-  const activePincode = pincode || selectedPincodeFilter || '';
+  const activePincode = pincode;
+  const activeServiceId = category !== 'all' ? category : '';
+  const hasValidPincode = /^\d{6}$/.test(activePincode);
+  const hasObjectIdService = /^[a-f0-9]{24}$/i.test(activeServiceId);
+  const pincodeNeedsCategory = hasValidPincode && !hasObjectIdService;
 
   useEffect(() => {
-    const serviceId = selectedCategoryFilter || (category !== 'all' ? category : '');
-    if (!/^\d{6}$/.test(activePincode) || !/^[a-f0-9]{24}$/i.test(serviceId)) {
+    if (!hasValidPincode || !hasObjectIdService) {
       setServiceSakhiIds(null);
+      setIsFilteringPincode(false);
       return;
     }
     let active = true;
-    fetchSakhisForServiceApi(serviceId, activePincode)
+    setIsFilteringPincode(true);
+    fetchSakhisForServiceApi(activeServiceId, activePincode)
       .then(ids => { if (active) setServiceSakhiIds(ids); })
-      .catch(() => { if (active) setServiceSakhiIds([]); });
+      .catch(() => { if (active) setServiceSakhiIds([]); })
+      .finally(() => { if (active) setIsFilteringPincode(false); });
     return () => { active = false; };
-  }, [activePincode, category, selectedCategoryFilter]);
+  }, [activePincode, activeServiceId, hasObjectIdService, hasValidPincode]);
 
   const filteredTailors = filterAndRankTailors(tailors, {
     userState: selectedState,
@@ -60,6 +67,15 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
     }
     return true;
   });
+
+  const handleResetFilters = () => {
+    setOnlySameVillage(false);
+    setOnlyAvailable(true);
+    setCategory('all');
+    setSearchQuery('');
+    setPincode('');
+    setServiceSakhiIds(null);
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 animate-fade-in pb-16">
@@ -85,10 +101,15 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
 
           <button
             type="button"
-            onClick={() => setOnlySameVillage(false)}
-            className="inline-flex items-center justify-center rounded-2xl border border-stone-200 bg-white px-4 py-2.5 text-xs font-extrabold text-[#2A1B3D] shadow-sm transition hover:border-[#D43A72] hover:text-[#D43A72]"
+            onClick={() => setOnlySameVillage(prev => !prev)}
+            aria-pressed={!onlySameVillage}
+            className={`inline-flex items-center justify-center rounded-2xl border px-4 py-2.5 text-xs font-extrabold shadow-sm transition ${
+              !onlySameVillage
+                ? 'border-[#1B4D3E] bg-[#1B4D3E] text-white'
+                : 'border-stone-200 bg-white text-[#2A1B3D] hover:border-[#D43A72] hover:text-[#D43A72]'
+            }`}
           >
-            {lang === 'hi' ? 'सड़क के पास भी देखें' : 'View nearby villages'}
+            {lang === 'hi' ? 'पास के गाँव भी देखें' : 'Include nearby villages'}
           </button>
         </div>
       </div>
@@ -97,44 +118,52 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
       <div className="bg-white rounded-2xl p-4 sm:p-5 border border-stone-200 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="sm:w-44">
-            <label htmlFor="sakhiListPincode" className="sr-only">Pincode</label>
+            <label htmlFor="sakhiListPincode" className="sr-only">
+              {lang === 'hi' ? 'पिनकोड' : 'Pincode'}
+            </label>
             <input
               id="sakhiListPincode"
               inputMode="numeric"
               autoComplete="postal-code"
               maxLength={6}
-              placeholder="Pincode"
+              placeholder={lang === 'hi' ? 'पिनकोड (6 अंक)' : 'Pincode (6 digits)'}
               value={pincode}
               onChange={event => setPincode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-              className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-xs font-medium"
+              className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-xs font-medium text-stone-900"
             />
           </div>
           {/* Search Box */}
           <div className="relative flex-1">
-            <label htmlFor="tailorSearchQuery" className="sr-only">Search Tailors</label>
+            <label htmlFor="tailorSearchQuery" className="sr-only">
+              {lang === 'hi' ? 'दर्जी खोजें' : 'Search Tailors'}
+            </label>
             <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-3.5" />
             <input
               id="tailorSearchQuery"
               name="tailorSearchQuery"
               type="text"
-              placeholder="Search tailor name, village, or skills (e.g. Princess Cut)..."
+              placeholder={lang === 'hi'
+                ? 'दर्जी का नाम, गाँव या हुनर खोजें...'
+                : 'Search tailor name, village, or skills...'}
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="w-full bg-stone-50 border border-stone-300 rounded-xl pl-10 pr-4 py-2.5 text-xs font-medium focus:ring-2 focus:ring-[#D9534F] focus:outline-none"
+              className="w-full bg-stone-50 border border-stone-300 rounded-xl pl-10 pr-4 py-2.5 text-xs font-medium text-stone-900 focus:ring-2 focus:ring-[#D9534F] focus:outline-none"
             />
           </div>
 
           {/* Category Filter Dropdown */}
           <div className="sm:w-56">
-            <label htmlFor="tailorCategoryFilter" className="sr-only">Filter by Category</label>
+            <label htmlFor="tailorCategoryFilter" className="sr-only">
+              {lang === 'hi' ? 'श्रेणी चुनें' : 'Filter by Category'}
+            </label>
             <select
               id="tailorCategoryFilter"
               name="tailorCategoryFilter"
               value={category}
               onChange={e => setCategory(e.target.value)}
-              className="w-full bg-stone-50 border border-stone-300 rounded-xl p-2.5 text-xs font-semibold focus:ring-2 focus:ring-[#D9534F] focus:outline-none"
+              className="w-full bg-stone-50 border border-stone-300 rounded-xl p-2.5 text-xs font-semibold text-stone-900 focus:ring-2 focus:ring-[#D9534F] focus:outline-none"
             >
-              <option value="all">All Categories</option>
+              <option value="all">{lang === 'hi' ? 'सभी सेवाएं' : 'All Categories'}</option>
               {categories.map(c => (
                 <option key={c.id} value={c.id}>
                   {lang === 'hi' ? c.nameHi : c.nameEn}
@@ -143,6 +172,14 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
             </select>
           </div>
         </div>
+
+        {pincodeNeedsCategory && (
+          <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+            {lang === 'hi'
+              ? `पिनकोड ${activePincode} की उपलब्धता जाँचने के लिए कृपया ऊपर से एक सिलाई सेवा भी चुनें।`
+              : `Please also select a stitching service above to check Sakhi availability for pincode ${activePincode}.`}
+          </p>
+        )}
 
         {/* Toggle Pills */}
         <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-stone-100 text-xs">
@@ -155,7 +192,11 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
               onChange={e => setOnlySameVillage(e.target.checked)}
               className="accent-[#D9534F] rounded"
             />
-            <span>{t('sameVillageBadge')} Only ({selectedVillage})</span>
+            <span>
+              {lang === 'hi'
+                ? `केवल ${selectedVillage}`
+                : `${t('sameVillageBadge')} Only (${selectedVillage})`}
+            </span>
           </label>
 
           <label htmlFor="onlyAvailable" className="flex items-center gap-2 cursor-pointer bg-stone-100 hover:bg-stone-200 px-3 py-1.5 rounded-full font-semibold text-stone-700 transition">
@@ -167,17 +208,25 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
               onChange={e => setOnlyAvailable(e.target.checked)}
               className="accent-emerald-600 rounded"
             />
-            <span>{t('availableNow')} Only</span>
+            <span>
+              {lang === 'hi' ? 'केवल अभी उपलब्ध' : `${t('availableNow')} Only`}
+            </span>
           </label>
 
-          <span className="text-stone-400 ml-auto font-medium">
-            Found {filteredTailors.length} tailors
+          <span className="text-stone-500 ml-auto font-medium">
+            {isFilteringPincode || tailorsLoading
+              ? (lang === 'hi' ? 'खोज रहे हैं...' : 'Searching...')
+              : (lang === 'hi' ? `${filteredTailors.length} दर्जी मिले` : `Found ${filteredTailors.length} tailor${filteredTailors.length === 1 ? '' : 's'}`)}
           </span>
         </div>
       </div>
 
       {/* TAILORS GRID */}
-      {filteredTailors.length === 0 ? (
+      {tailorsLoading || isFilteringPincode ? (
+        <div role="status" className="rounded-[32px] border border-stone-200 bg-white p-10 text-center text-sm font-bold text-stone-600">
+          {lang === 'hi' ? 'आपके पास की सत्यापित दर्जियां लोड हो रही हैं...' : 'Loading verified tailors near you...'}
+        </div>
+      ) : filteredTailors.length === 0 ? (
         <div className="rounded-[32px] border border-stone-200 bg-white p-8 text-center shadow-[0_12px_30px_rgba(42,27,61,0.04)] sm:p-12">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#FFF1F6] text-[#D43A72]">
             <Search className="h-7 w-7" />
@@ -189,23 +238,21 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
 
           <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-stone-600 sm:text-base">
             {lang === 'hi'
-              ? 'समान गाँव के फ़िल्टर को बंद करें, ताकि पास के गाँवों की दर्जियों को भी देखा जा सके।'
-              : 'Try turning off “Same Village Only” to widen the search and explore nearby villages.'}
+              ? 'पिनकोड हटाएं या “सभी सेवाएं” चुनें ताकि पास के गाँवों की दर्जियों को देखा जा सके।'
+              : 'Try clearing the pincode, resetting filters, or turning off “Same Village Only” to see nearby tailors.'}
           </p>
 
           <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <button
-              onClick={() => {
-                setOnlySameVillage(false);
-                setCategory('all');
-                setSearchQuery('');
-              }}
+              type="button"
+              onClick={handleResetFilters}
               className="rounded-2xl bg-[#D9534F] px-5 py-3 text-sm font-extrabold text-white shadow-[0_16px_28px_rgba(217,83,79,0.25)] transition hover:bg-[#C94A45]"
             >
               {lang === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset filters'}
             </button>
 
             <button
+              type="button"
               onClick={() => setOnlySameVillage(false)}
               className="rounded-2xl border border-stone-200 bg-stone-50 px-5 py-3 text-sm font-bold text-stone-700 transition hover:bg-stone-100"
             >
@@ -249,14 +296,16 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
                         <h3 className="font-extrabold text-lg drop-shadow">{tProfile.name}</h3>
                         <p className="text-xs text-stone-200 flex items-center gap-1">
                           <MapPin className="w-3.5 h-3.5 text-amber-400" />
-                          <span>{tProfile.addressApprox}</span>
+                          <span>{tProfile.addressApprox || `${tProfile.village}, ${tProfile.district}`}</span>
                         </p>
                       </div>
                     </div>
                   </div>
 
                   <div className="p-5 space-y-3">
-                    <p className="text-xs text-stone-600 line-clamp-2 leading-relaxed">{tProfile.bio}</p>
+                    <p className="text-xs text-stone-600 line-clamp-2 leading-relaxed">
+                      {tProfile.bio || (lang === 'hi' ? 'स्थानीय सत्यापित सिलाई सखी।' : 'Verified local stitching Sakhi.')}
+                    </p>
 
                     <div className="grid grid-cols-3 gap-2 text-center bg-stone-50 p-2.5 rounded-2xl border border-stone-100 text-xs">
                       <div>
@@ -264,15 +313,17 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
                           <Star className="w-3.5 h-3.5 fill-amber-400" />
                           <span>{tProfile.rating}</span>
                         </span>
-                        <span className="text-[10px] text-stone-400 block">Rating</span>
+                        <span className="text-[10px] text-stone-500 block">{lang === 'hi' ? 'रेटिंग' : 'Rating'}</span>
                       </div>
                       <div>
-                        <span className="font-bold text-stone-800">{tProfile.experienceYears}y</span>
-                        <span className="text-[10px] text-stone-400 block">Experience</span>
+                        <span className="font-bold text-stone-800">
+                          {lang === 'hi' ? `${tProfile.experienceYears} वर्ष` : `${tProfile.experienceYears}y`}
+                        </span>
+                        <span className="text-[10px] text-stone-500 block">{lang === 'hi' ? 'अनुभव' : 'Experience'}</span>
                       </div>
                       <div>
                         <span className="font-bold text-emerald-700">{tProfile.completedOrdersCount}</span>
-                        <span className="text-[10px] text-stone-400 block">Orders</span>
+                        <span className="text-[10px] text-stone-500 block">{lang === 'hi' ? 'ऑर्डर' : 'Orders'}</span>
                       </div>
                     </div>
 
@@ -289,10 +340,11 @@ export const FindTailorsPage: React.FC<FindTailorsPageProps> = ({
 
                 <div className="p-4 bg-stone-50 border-t border-stone-100 flex items-center justify-between">
                   <button
+                    type="button"
                     onClick={() => onSelectTailor(tProfile.id, activePincode)}
-                    className="px-4 py-2.5 bg-[#D9534F] hover:bg-[#C93B37] text-white text-xs font-bold rounded-xl shadow-md transition flex items-center gap-1"
+                    className="w-full justify-center px-4 py-2.5 bg-[#D9534F] hover:bg-[#C93B37] text-white text-xs font-bold rounded-xl shadow-md transition flex items-center gap-1"
                   >
-                    <span>View Profile & Book</span>
+                    <span>{lang === 'hi' ? 'प्रोफ़ाइल देखें और बुक करें' : 'View Profile & Book'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>

@@ -12,7 +12,5 @@ const paymentIntentSchema = new Schema({
   razorpayPaymentId: { type: String, sparse: true, unique: true }
 }, { collection: 'paymentIntents', versionKey: false });
 
-paymentIntentSchema.index({ idempotencyKey: 1 }, { unique: true });
-
 export const PaymentIntent = mongoose.models.PaymentIntent
   || mongoose.model('PaymentIntent', paymentIntentSchema);

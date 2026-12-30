@@ -51,6 +51,18 @@ async function main() {
     { upsert: true }
   );
 
+  await db.collection('locations').updateOne(
+    { id: 'uttar_pradesh' },
+    {
+      $setOnInsert: {
+        id: 'uttar_pradesh',
+        name: 'Uttar Pradesh',
+        districts: [{ id: 'lucknow', name: 'Lucknow', villages: ['Mohanlalganj'] }]
+      }
+    },
+    { upsert: true }
+  );
+
   console.log(`Seed completed: ${services.length} services`);
 }
 

@@ -39,9 +39,13 @@ const serviceUpdateSchema = z.object({
   priceMax: serviceFields.priceMax.optional(),
   description: serviceFields.description,
   estimatedDays: serviceFields.estimatedDays.optional(),
-  isActive: serviceFields.isActive
+  isActive: serviceFields.isActive,
+  confirmOutOfBand: z.boolean().optional()
 }).strict()
-  .refine(value => Object.keys(value).length > 0, 'At least one service field is required')
+  .refine(value => {
+    const keys = Object.keys(value).filter(key => key !== 'confirmOutOfBand');
+    return keys.length > 0;
+  }, 'At least one service field is required')
   .refine(value => value.priceMin === undefined || value.priceMax === undefined || value.priceMin <= value.priceMax, {
     message: 'priceMax must be greater than or equal to priceMin',
     path: ['priceMax']
@@ -126,43 +130,58 @@ categoryRouter.post('/', requireAuth, requireRole('admin'), asyncHandler(async (
 }));
 
 categoryRouter.patch('/:id', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
-  const input = serviceUpdateSchema.parse(req.body);
+  if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+    res.status(400).json({ success: false, message: 'Invalid id.', code: 'INVALID_ID' });
+    return;
+  }
+  const { confirmOutOfBand, ...updates } = serviceUpdateSchema.parse(req.body);
   const current = await Service.findById(req.params.id).lean();
   if (!current) {
     res.status(404).json({ success: false, message: 'Service not found.', code: 'NOT_FOUND' });
     return;
   }
-  const priceMin = input.priceMin ?? Number(current.priceMin);
-  const priceMax = input.priceMax ?? Number(current.priceMax);
+  const priceMin = updates.priceMin ?? Number(current.priceMin);
+  const priceMax = updates.priceMax ?? Number(current.priceMax);
   if (priceMin > priceMax) {
     res.status(400).json({ success: false, message: 'priceMax must be greater than or equal to priceMin', code: 'INVALID_PRICE_BAND' });
     return;
   }
-  const outOfBandPrice = await SakhiServicePrice.exists({
-    service: current._id,
-    isActive: true,
-    $or: [{ price: { $lt: priceMin } }, { price: { $gt: priceMax } }]
-  });
-  if (outOfBandPrice) {
-    res.status(409).json({
-      success: false,
-      message: 'Active Sakhi rates fall outside this price band. Ask those Sakhis to update or deactivate their rates first.',
-      code: 'ACTIVE_SAKHI_RATES_OUT_OF_BAND'
+  const bandChanged = (updates.priceMin !== undefined && Number(updates.priceMin) !== Number(current.priceMin))
+    || (updates.priceMax !== undefined && Number(updates.priceMax) !== Number(current.priceMax));
+  let affectedSakhiCount = 0;
+  if (bandChanged) {
+    const affectedSakhiIds = await SakhiServicePrice.distinct('sakhi', {
+      service: current._id,
+      isActive: true,
+      $or: [{ price: { $lt: priceMin } }, { price: { $gt: priceMax } }]
     });
-    return;
+    affectedSakhiCount = affectedSakhiIds.length;
+    if (affectedSakhiCount > 0 && !confirmOutOfBand) {
+      res.status(409).json({
+        success: false,
+        message: `${affectedSakhiCount} active Sakhi${affectedSakhiCount === 1 ? ' rate falls' : ' rates fall'} outside this price band. Confirm to update anyway or ask those Sakhis to update their rates first.`,
+        code: 'ACTIVE_SAKHI_RATES_OUT_OF_BAND',
+        affectedSakhiCount
+      });
+      return;
+    }
   }
-  const service = await Service.findByIdAndUpdate(req.params.id, { $set: input }, { new: true, runValidators: true });
+  const service = await Service.findByIdAndUpdate(req.params.id, { $set: updates }, { returnDocument: 'after', runValidators: true });
   if (!service) {
     res.status(404).json({ success: false, message: 'Service not found.', code: 'NOT_FOUND' });
     return;
   }
   const auth = (req as AuthenticatedRequest).auth!;
-  await writeAudit({ actor: auth.userId, action: 'service.update', entity: 'Service', entityId: String(service._id), ip: req.ip });
-  res.json({ success: true, data: service });
+  await writeAudit({ actor: auth.userId, action: 'service.update', entity: 'Service', entityId: String(service._id), ip: req.ip, ...(affectedSakhiCount > 0 ? { meta: { affectedSakhiCount, confirmOutOfBand: true } } : {}) });
+  res.json({ success: true, data: service, ...(affectedSakhiCount > 0 ? { affectedSakhiCount } : {}) });
 }));
 
 categoryRouter.delete('/:id', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
-  const service = await Service.findByIdAndUpdate(req.params.id, { $set: { isActive: false } }, { new: true });
+  if (!/^[a-f0-9]{24}$/i.test(req.params.id)) {
+    res.status(400).json({ success: false, message: 'Invalid id.', code: 'INVALID_ID' });
+    return;
+  }
+  const service = await Service.findByIdAndUpdate(req.params.id, { $set: { isActive: false } }, { returnDocument: 'after' });
   if (!service) {
     res.status(404).json({ success: false, message: 'Service not found.', code: 'NOT_FOUND' });
     return;
@@ -173,7 +192,7 @@ categoryRouter.delete('/:id', requireAuth, requireRole('admin'), asyncHandler(as
 }));
 
 categoryRouter.put('/commission', requireAuth, requireRole('admin'), asyncHandler(async (req, res) => {
-  const input = z.object({ percent: z.number().finite().min(0).max(100) }).parse(req.body);
+  const input = z.object({ percent: z.number().finite().min(0).max(100) }).strict().parse(req.body);
   if (input.percent !== 0) {
     res.status(400).json({ success: false, message: 'Platform commission is fixed at 0%.', code: 'COMMISSION_FIXED_AT_ZERO' });
     return;

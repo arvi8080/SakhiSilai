@@ -30,11 +30,11 @@ services:
       - key: ADMIN_PASSWORD
         sync: false
       - key: COMMISSION_PERCENT
-        value: "5"
+        value: "0"
       - key: LOG_LEVEL
         value: info
       - key: OTP_PROVIDER
-        value: console
+        sync: false
       - key: NOTIFICATION_PROVIDER
         sync: false
       - key: TWILIO_ACCOUNT_SID
@@ -52,6 +52,8 @@ services:
       - key: MSG91_SENDER_ID
         sync: false
       - key: RAZORPAY_ENABLED
+        value: "false"
+      - key: RAZORPAY_LIVE_MODE
         value: "false"
       - key: RAZORPAY_KEY_ID
         sync: false
